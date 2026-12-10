@@ -4,10 +4,17 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { chromium } from 'playwright-core';
 import { isExistingValidPdf } from '../src/naming.js';
 import { createHtmlPdfRenderer, installPrintBlocker } from '../src/modules/planos-ensino/pdf-capturer.js';
-import { UNIP_CONTEUDO_URL, resolveDesktopOutputDir, openUnipSession } from '../src/core/session.js';
+import {
+  UNIP_LOGIN_URL,
+  UNIP_CONTEUDO_URL,
+  resolveDesktopOutputDir,
+  openUnipSession,
+  startCopyLinkPrompt,
+} from '../src/core/session.js';
 import { runPlanosEnsino } from '../src/modules/planos-ensino/runner.js';
 
 async function launchBrowser() {
@@ -173,6 +180,7 @@ function createRunnerServer() {
 }
 
 test('resolveDesktopOutputDir resolve Área de Trabalho do Windows e aplica fallback', () => {
+  assert.equal(UNIP_LOGIN_URL, 'https://unip.br/aluno/central/');
   assert.equal(
     UNIP_CONTEUDO_URL,
     'https://sec2.unip.br/NovaSecretaria/ConteudoProgramatico/ConteudoProgramatico',
@@ -307,4 +315,30 @@ test('runPlanosEnsino baixa com retry, lida com SweetAlert2 e é idempotente na 
     await browser.close();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('startCopyLinkPrompt copia UNIP_CONTEUDO_URL ao digitar Copiar, copiar, c ou C', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const copied = [];
+  const logs = [];
+  const promptHandle = startCopyLinkPrompt({
+    input,
+    output,
+    isTTY: true,
+    copyFn: (text) => copied.push(text),
+    logger: { log: (m) => logs.push(String(m)) },
+  });
+
+  input.write('x\n');
+  input.write('c\n');
+  input.write('C\n');
+  input.write('copiar\n');
+  input.write('Copiar\n');
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  promptHandle.stop();
+
+  assert.equal(copied.length, 4);
+  assert.ok(copied.every((v) => v === UNIP_CONTEUDO_URL));
+  assert.ok(logs.some((m) => m.includes('Link copiado')));
 });
