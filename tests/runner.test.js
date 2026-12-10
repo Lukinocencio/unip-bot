@@ -276,8 +276,8 @@ test('runPlanosEnsino baixa com retry, lida com SweetAlert2 e é idempotente na 
     });
     assert.equal(getPdfAttempts(), 2);
 
-    const pdf1 = path.join(outputDir, 'FISICA_PARA_COMPUTACAO_75B4', 'FISICA_PARA_COMPUTACAO_75B4.pdf');
-    const pdf2 = path.join(outputDir, 'COMPILADORES_J09B', 'COMPILADORES_J09B.pdf');
+    const pdf1 = path.join(outputDir, '01_FISICA_PARA_COMPUTACAO_75B4', '01_FISICA_PARA_COMPUTACAO_75B4.pdf');
+    const pdf2 = path.join(outputDir, '02_COMPILADORES_J09B', '02_COMPILADORES_J09B.pdf');
     assert.equal(isExistingValidPdf(pdf1), true);
     assert.equal(isExistingValidPdf(pdf2), true);
 

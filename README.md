@@ -117,15 +117,15 @@ node src/cli.js planos-ensino --out "C:\Estudos\UNIP"
 
 ## Organização dos Arquivos Gerados
 
-Por padrão, os PDFs são salvos na pasta `Planos de Ensino UNIP` dentro da sua Área de Trabalho real do Windows. Cada disciplina recebe uma subpasta no formato `<NOME_DISCIPLINA>_<CÓDIGO>`:
+Por padrão, os PDFs são salvos na pasta `Planos de Ensino UNIP` dentro da sua Área de Trabalho real do Windows. Cada disciplina recebe uma subpasta no formato `<SEMESTRE>_<NOME_DISCIPLINA>_<CÓDIGO>`:
 
 ```text
 <Área de Trabalho>\Planos de Ensino UNIP\
-├── FISICA_PARA_COMPUTACAO_75B4\
-│   ├── FISICA_PARA_COMPUTACAO_75B4.pdf
-│   └── FISICA_PARA_COMPUTACAO_75B4_2016_1_2018_2.pdf
-└── INTERPRETAÇÃO_E_PROD_TEXTOS_D277\
-    └── INTERPRETAÇÃO_E_PROD_TEXTOS_D277.pdf
+├── 01_FISICA_PARA_COMPUTACAO_75B4\
+│   ├── 01_FISICA_PARA_COMPUTACAO_75B4.pdf
+│   └── 01_FISICA_PARA_COMPUTACAO_75B4_2016_1_2018_2.pdf
+└── 01_INTERPRETAÇÃO_E_PROD_TEXTOS_D277\
+    └── 01_INTERPRETAÇÃO_E_PROD_TEXTOS_D277.pdf
 ```
 
 Todos os nomes são sanitizados para remover caracteres proibidos no Windows (`< > : " / \ | ? *`), sequências `..` e nomes reservados do sistema, preservando a acentuação em português.

@@ -21,12 +21,14 @@ export function sanitizeSegment(value) {
 }
 
 /**
- * Gera a chave canônica <NOME_DISCIPLINA>_<CÓDIGO>.
+ * Gera a chave canônica [<SEMESTRE>_]<NOME_DISCIPLINA>_<CÓDIGO>.
  */
-export function buildDisciplineKey(disciplina, codigo) {
+export function buildDisciplineKey(disciplina, codigo, serie = '') {
+  const rawSerie = sanitizeSegment(serie);
+  const seriePart = /^\d+$/.test(rawSerie) ? rawSerie.padStart(2, '0') : rawSerie;
   const discPart = sanitizeSegment(disciplina);
   const codePart = sanitizeSegment(codigo);
-  const parts = [discPart, codePart].filter(Boolean);
+  const parts = [seriePart, discPart, codePart].filter(Boolean);
 
   if (parts.length === 0) {
     throw new Error('Disciplina e código inválidos para gerar chave de arquivo.');
@@ -72,7 +74,7 @@ export function isExistingValidPdf(filePath) {
  * Resolve pasta, caminho de PDF e colisão de validade de forma determinística e idempotente.
  */
 export function resolveRowTarget(row, baseOutputDir, seenKeys, existsCheck = isExistingValidPdf) {
-  const key = buildDisciplineKey(row.disciplina, row.codigo);
+  const key = buildDisciplineKey(row.disciplina, row.codigo, row.serie);
   const folderPath = path.join(baseOutputDir, key);
 
   let fileStem;
