@@ -154,7 +154,7 @@ async function hasRenderableContent(popup) {
 }
 
 async function waitForPopupReady(popup, state, timeoutMs) {
-  const waitLimit = Math.min(Math.max(150, timeoutMs - 250), 10000);
+  const waitLimit = Math.min(Math.max(150, timeoutMs - 250), 12000);
   const deadline = Date.now() + waitLimit;
 
   while (Date.now() < deadline) {
@@ -164,7 +164,7 @@ async function waitForPopupReady(popup, state, timeoutMs) {
       (state.mainStatus !== null && state.mainStatus >= 400) ||
       popup.isClosed()
     ) {
-      return;
+      break;
     }
 
     const ready = await popup
@@ -177,10 +177,18 @@ async function waitForPopupReady(popup, state, timeoutMs) {
       .catch(() => false);
 
     if (ready) {
-      return;
+      break;
     }
 
     await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+
+  // Se a popup fechou por causa de um download iniciado, aguarda brevemente o evento download chegar
+  if (popup.isClosed() && !state.capturedDownload && !state.capturedPdfBuffer) {
+    const dlDeadline = Date.now() + 1500;
+    while (Date.now() < dlDeadline && !state.capturedDownload && !state.capturedPdfBuffer) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
 }
 
@@ -314,8 +322,9 @@ export async function captureRowPdf({
   });
 
   const onContextRoute = async (route) => {
-    const reqUrl = route.request().url();
-    if (!reqUrl.startsWith('http://') && !reqUrl.startsWith('https://')) {
+    const req = route.request();
+    const reqUrl = req.url();
+    if (req.method() !== 'POST' || (!reqUrl.startsWith('http://') && !reqUrl.startsWith('https://'))) {
       await route.continue().catch(() => {});
       return;
     }

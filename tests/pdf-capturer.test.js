@@ -38,6 +38,7 @@ function createPortalServer() {
   <button id="btn-ajax-write" onclick="openAjaxWrite()">AJAX Write</button>
   <form id="form-post" action="/plano-post.pdf" method="post" target="_blank"></form>
   <button id="btn-download" onclick="window.open('/plano-download.pdf', '_blank')">Download</button>
+  <button id="btn-unip-delayed" onclick="openUnipDelayed()">UNIP Delayed Download</button>
   <button id="btn-embed" onclick="window.open('/plano-embed', '_blank')">Embed</button>
   <button id="btn-html" onclick="window.open('/plano-html', '_blank')">HTML Print</button>
   <button id="btn-noop" onclick="window.__noopClicked = true">Sem Resposta</button>
@@ -52,6 +53,12 @@ function createPortalServer() {
         w.document.write('<html><body><h1>Plano Escrito via AJAX</h1><p>Conteudo real</p></body></html>');
         w.document.close();
       }, 250);
+    }
+    function openUnipDelayed() {
+      var w = window.open('about:blank', '_blank');
+      setTimeout(function () {
+        w.location.href = '/DocumentoConteudoProgramatico.aspx?param=TESTE';
+      }, 350);
     }
     function showSwal() {
       document.getElementById('swal-host').innerHTML =
@@ -128,6 +135,18 @@ function createPortalServer() {
         'Content-Length': samplePdf.length,
       });
       res.end(samplePdf);
+      return;
+    }
+
+    if (req.url.startsWith('/DocumentoConteudoProgramatico.aspx')) {
+      setTimeout(() => {
+        res.writeHead(200, {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': 'attachment; filename="DocumentoConteudoProgramatico.pdf"',
+          'Content-Length': samplePdf.length,
+        });
+        res.end(samplePdf);
+      }, 350);
       return;
     }
 
@@ -246,6 +265,19 @@ test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e mo
     });
     assert.equal(downloadRes.status, 'downloaded');
     assert.equal(isExistingValidPdf(downloadPath), true);
+    assert.equal(context.pages().length, 1);
+
+    const unipDelayedPath = path.join(tmpDir, 'unip-delayed', 'unip.pdf');
+    const unipDelayedRes = await captureRowPdf({
+      page,
+      context,
+      triggerClick: () => page.click('#btn-unip-delayed'),
+      destPath: unipDelayedPath,
+      renderHtmlToPdf: renderer.renderHtmlToPdf,
+    });
+    assert.equal(unipDelayedRes.status, 'downloaded');
+    assert.equal(isExistingValidPdf(unipDelayedPath), true);
+    assert.equal(fs.readFileSync(unipDelayedPath).toString('utf8').includes('1 0 obj'), true);
     assert.equal(context.pages().length, 1);
 
     const embedPath = path.join(tmpDir, 'embed', 'embed.pdf');
