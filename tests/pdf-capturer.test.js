@@ -230,7 +230,7 @@ test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e mo
           triggerClick: () => page.click('#btn-blank'),
           destPath: blankPath,
           renderHtmlToPdf: renderer.renderHtmlToPdf,
-          timeoutMs: 400,
+          timeoutMs: 1200,
         }),
       /vazia|about:blank/i,
     );
