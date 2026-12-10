@@ -1,0 +1,17 @@
+{
+  "name": "unip-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bot modular de download de Planos de Ensino da UNIP",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "node src/cli.js planos-ensino"
+  },
+  "dependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}
