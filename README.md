@@ -157,3 +157,5 @@ npm.cmd test
 - **Erro `npm.ps1 cannot be loaded` no PowerShell:** Sempre utilize `npm.cmd` (por exemplo, `npm.cmd install`, `npm.cmd start` e `npm.cmd test`) ou execute diretamente via `node src/cli.js`.
 - **Sessão expirada após algum tempo:** Basta rodar `npm.cmd start` novamente sem `--headless`; se o portal solicitar login, autentique-se na janela aberta para renovar os cookies em `.auth-profile/`.
 - **Limpar sessão salva:** Caso deseje trocar de conta ou iniciar uma sessão limpa, basta apagar a pasta `.auth-profile/` na raiz do projeto.
+- **Download cancelado ou "Verifique a conexão com a Internet" no navegador do bot:** É esperado. O portal da UNIP encerra o envio do PDF de um jeito que o navegador considera incompleto; o bot detecta isso e baixa o mesmo arquivo de novo por conta própria, salvando só PDFs completos. O motivo técnico está comentado em `src/modules/planos-ensino/pdf-capturer.js`.
+- **PDFs não abrem na tela no navegador do bot:** O bot configura apenas o perfil dele (`.auth-profile/`) para baixar PDFs em vez de abri-los no leitor embutido. Seu navegador pessoal não é alterado.
