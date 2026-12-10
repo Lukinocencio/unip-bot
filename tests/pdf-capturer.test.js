@@ -34,6 +34,7 @@ function createPortalServer() {
   <button id="btn-download" onclick="window.open('/plano-download.pdf', '_blank')">Download</button>
   <button id="btn-embed" onclick="window.open('/plano-embed', '_blank')">Embed</button>
   <button id="btn-html" onclick="window.open('/plano-html', '_blank')">HTML Print</button>
+  <button id="btn-err500" onclick="window.open('/erro-500', '_blank')">Erro 500</button>
   <button id="btn-swal" onclick="showSwal()">SweetAlert2</button>
   <div id="swal-host"></div>
   <script>
@@ -96,6 +97,12 @@ function createPortalServer() {
     if (req.url === '/plano-html') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(printHtml);
+      return;
+    }
+
+    if (req.url === '/erro-500') {
+      res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><body><h1>Erro Interno 500</h1></body></html>');
       return;
     }
 
@@ -183,6 +190,20 @@ test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e mo
     });
     assert.equal(fs.existsSync(swalPath), false);
     assert.equal(await page.locator('.swal2-popup').count(), 0);
+
+    const errPath = path.join(tmpDir, 'erro', 'erro500.pdf');
+    await assert.rejects(
+      () =>
+        captureRowPdf({
+          page,
+          context,
+          triggerClick: () => page.click('#btn-err500'),
+          destPath: errPath,
+          renderHtmlToPdf: renderer.renderHtmlToPdf,
+        }),
+      /HTTP 500/,
+    );
+    assert.equal(fs.existsSync(errPath), false);
   } finally {
     await renderer.close();
     await browser.close();

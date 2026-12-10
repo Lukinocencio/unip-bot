@@ -164,6 +164,10 @@ async function capturePopupPdf(popup, state, context, destPath, renderHtmlToPdf,
       return { status: 'downloaded', mode: 'pdf-response' };
     }
 
+    if (state.mainStatus !== null && state.mainStatus >= 400) {
+      throw new Error(`Erro HTTP ${state.mainStatus} ao carregar o plano de ensino.`);
+    }
+
     if (popup.isClosed()) {
       throw new Error('Janela de impressão fechou antes da captura do conteúdo.');
     }
@@ -179,10 +183,12 @@ async function capturePopupPdf(popup, state, context, destPath, renderHtmlToPdf,
     if (embedSrc && !embedSrc.startsWith('about:') && !embedSrc.startsWith('chrome-extension:')) {
       const resolvedUrl = new URL(embedSrc, popup.url() || 'http://127.0.0.1').href;
       const res = await context.request.get(resolvedUrl);
-      const buf = await res.body();
-      if (isValidPdfBuffer(buf)) {
-        writePdfAtomically(destPath, buf);
-        return { status: 'downloaded', mode: 'embed' };
+      if (res.ok()) {
+        const buf = await res.body();
+        if (isValidPdfBuffer(buf)) {
+          writePdfAtomically(destPath, buf);
+          return { status: 'downloaded', mode: 'embed' };
+        }
       }
     }
 
@@ -190,6 +196,9 @@ async function capturePopupPdf(popup, state, context, destPath, renderHtmlToPdf,
     if (popupUrl && popupUrl.startsWith('http')) {
       const res = await context.request.get(popupUrl).catch(() => null);
       if (res) {
+        if (res.status() >= 400) {
+          throw new Error(`Erro HTTP ${res.status()} ao carregar o plano de ensino.`);
+        }
         const buf = await res.body().catch(() => null);
         if (isValidPdfBuffer(buf)) {
           writePdfAtomically(destPath, buf);
@@ -227,6 +236,7 @@ export async function captureRowPdf({
   const popupState = {
     capturedDownload: null,
     capturedPdfBuffer: null,
+    mainStatus: null,
     cleanupListeners: null,
   };
 
@@ -237,11 +247,14 @@ export async function captureRowPdf({
 
   const attachPopupListeners = (popup) => {
     const onPopupResponse = async (res) => {
-      if (popupState.capturedPdfBuffer) return;
       try {
+        if (res.frame() === popup.mainFrame()) {
+          popupState.mainStatus = res.status();
+        }
+        if (popupState.capturedPdfBuffer) return;
         const headers = res.headers();
         const ct = (headers['content-type'] || '').toLowerCase();
-        if (ct.includes('application/pdf')) {
+        if (ct.includes('application/pdf') && res.ok()) {
           const buf = await res.body();
           if (isValidPdfBuffer(buf)) {
             popupState.capturedPdfBuffer = buf;

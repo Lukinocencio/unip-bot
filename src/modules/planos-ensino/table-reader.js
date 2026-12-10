@@ -89,24 +89,30 @@ export async function triggerRowPrintClick(page, rowIndex) {
 
     const tables = Array.from(document.querySelectorAll('table'));
     let targetTable = null;
+    let colMap = null;
 
     for (const table of tables) {
       const headers = Array.from(table.querySelectorAll('thead th, tr:first-child th'));
+      if (headers.length === 0) continue;
       const normalizedHeaders = headers.map((th) => norm(th.textContent));
-      if (
-        normalizedHeaders.some((h) => h.includes('codigo')) &&
-        normalizedHeaders.some((h) => h.includes('disciplina'))
-      ) {
+      const codigoIdx = normalizedHeaders.findIndex((h) => h.includes('codigo'));
+      const disciplinaIdx = normalizedHeaders.findIndex((h) => h.includes('disciplina'));
+      if (codigoIdx !== -1 && disciplinaIdx !== -1) {
         targetTable = table;
+        colMap = { codigo: codigoIdx, disciplina: disciplinaIdx };
         break;
       }
     }
 
-    if (!targetTable) return false;
+    if (!targetTable || !colMap) return false;
 
     const dataRows = Array.from(targetTable.querySelectorAll('tbody tr')).filter((tr) => {
       if (tr.querySelector('.dataTables_empty')) return false;
-      return tr.querySelectorAll('td').length >= 4;
+      const cells = Array.from(tr.querySelectorAll('td'));
+      if (cells.length < 4) return false;
+      const codigo = cells[colMap.codigo]?.textContent.trim() || '';
+      const disciplina = cells[colMap.disciplina]?.textContent.trim() || '';
+      return Boolean(codigo || disciplina);
     });
 
     const row = dataRows[targetIndex];
