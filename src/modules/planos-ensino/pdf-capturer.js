@@ -143,16 +143,54 @@ async function waitForSweetAlert(page, timeoutMs, signal) {
   return null;
 }
 
+async function hasRenderableContent(popup) {
+  return popup
+    .evaluate(() => {
+      const text = (document.body?.innerText || '').trim();
+      if (text.length > 0) return true;
+      return Boolean(document.querySelector('img, svg, canvas, table, iframe, embed, object'));
+    })
+    .catch(() => false);
+}
+
+async function waitForPopupReady(popup, state, timeoutMs) {
+  const waitLimit = Math.min(timeoutMs, 10000);
+  const deadline = Date.now() + waitLimit;
+
+  while (Date.now() < deadline) {
+    if (
+      state.capturedDownload ||
+      state.capturedPdfBuffer ||
+      (state.mainStatus !== null && state.mainStatus >= 400) ||
+      popup.isClosed()
+    ) {
+      return;
+    }
+
+    const ready = await popup
+      .evaluate(() => {
+        if (document.readyState !== 'complete') return false;
+        if (window.location.href !== 'about:blank') return true;
+        const text = (document.body?.innerText || '').trim();
+        return text.length > 0 || Boolean(document.querySelector('embed, iframe, object, table, img, svg, canvas'));
+      })
+      .catch(() => false);
+
+    if (ready) {
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+}
+
 async function capturePopupPdf(popup, state, context, destPath, renderHtmlToPdf, timeoutMs) {
   try {
-    if (popup.url() === 'about:blank' && state.pendingResponsePromises.length === 0 && !state.capturedDownload) {
-      await popup.waitForEvent('response', { timeout: Math.min(timeoutMs, 5000) }).catch(() => {});
-    }
-    await popup.waitForLoadState('load', { timeout: Math.min(timeoutMs, 8000) }).catch(() => {});
+    await waitForPopupReady(popup, state, timeoutMs);
     if (state.pendingResponsePromises.length > 0) {
       await Promise.allSettled(state.pendingResponsePromises);
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 80));
 
     if (state.capturedDownload) {
       const buf = await readDownloadBuffer(state.capturedDownload);
@@ -219,6 +257,10 @@ async function capturePopupPdf(popup, state, context, destPath, renderHtmlToPdf,
       }
     }
 
+    if (!(await hasRenderableContent(popup))) {
+      throw new Error('Janela de impressão abriu vazia (about:blank) sem conteúdo PDF ou HTML.');
+    }
+
     await popup.evaluate(() => { window.print = () => {}; }).catch(() => {});
     const html = await popup.content();
     const storageState = await context.storageState();
@@ -265,6 +307,34 @@ export async function captureRowPdf({
     }
   };
   page.on('download', onAnyDownload);
+
+  const onContextRoute = async (route) => {
+    const reqUrl = route.request().url();
+    if (!reqUrl.startsWith('http://') && !reqUrl.startsWith('https://')) {
+      await route.continue().catch(() => {});
+      return;
+    }
+    try {
+      const response = await route.fetch();
+      const headers = response.headers();
+      const ct = (headers['content-type'] || '').toLowerCase();
+      const body = await response.body();
+
+      if (openedPopup && route.request().isNavigationRequest() && route.request().frame() === openedPopup.mainFrame()) {
+        popupState.mainStatus = response.status();
+      }
+
+      if (!popupState.capturedPdfBuffer && response.ok() && (ct.includes('application/pdf') || isValidPdfBuffer(body))) {
+        popupState.capturedPdfBuffer = body;
+      }
+
+      await route.fulfill({ response, body }).catch(() => {});
+    } catch {
+      await route.continue().catch(() => {});
+    }
+  };
+
+  await context.route('**/*', onContextRoute).catch(() => {});
 
   const attachPopupListeners = (popup) => {
     const onPopupResponse = (res) => {
@@ -352,6 +422,7 @@ export async function captureRowPdf({
   } finally {
     clearTimeout(timeoutId);
     controller.abort();
+    await context.unroute('**/*', onContextRoute).catch(() => {});
     page.off('download', onAnyDownload);
     context.off('page', onContextPage);
     if (popupState.cleanupListeners) {
