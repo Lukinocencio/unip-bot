@@ -1,20 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchHeadlessBrowser } from '../../core/browser.js';
 import { isValidPdfBuffer } from '../../naming.js';
-
-async function launchHeadlessBrowser(preferredChannel) {
-  const channels = preferredChannel ? [preferredChannel] : ['chrome', 'msedge'];
-  let lastError;
-  for (const channel of channels) {
-    try {
-      return await chromium.launch({ channel, headless: true });
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw lastError || new Error('Nenhum navegador compatível (Chrome ou Edge) encontrado.');
-}
 
 function injectBaseHref(html, baseUrl) {
   if (!baseUrl || /<base\b/i.test(html)) {
@@ -79,10 +66,12 @@ export function createHtmlPdfRenderer(options = {}) {
 
   async function getBrowser() {
     if (!browserPromise) {
-      browserPromise = launchHeadlessBrowser(options.channel).catch((err) => {
-        browserPromise = null;
-        throw err;
-      });
+      browserPromise = launchHeadlessBrowser(options)
+        .then(({ browser }) => browser)
+        .catch((err) => {
+          browserPromise = null;
+          throw err;
+        });
     }
     return browserPromise;
   }
@@ -92,6 +81,7 @@ export function createHtmlPdfRenderer(options = {}) {
       const browser = await getBrowser();
       const context = await browser.newContext(storageState ? { storageState } : {});
       try {
+        await installPrintBlocker(context);
         const page = await context.newPage();
         const htmlWithBase = injectBaseHref(html, baseUrl);
         try {

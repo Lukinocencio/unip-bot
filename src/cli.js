@@ -11,14 +11,16 @@ Comandos:
   estudos-disciplinares  Reservado para módulo futuro da Fase 2
 
 Opções:
-  --out <caminho>        Define pasta de saída personalizada
-  --headless             Executa o navegador em modo invisível
-  --help, -h             Exibe esta ajuda`);
+  --out <caminho>              Define pasta de saída personalizada
+  --browser <brave|chrome|edge> Escolhe o navegador (padrão: Brave, Chrome ou Edge)
+  --headless                   Executa o navegador em modo invisível
+  --help, -h                   Exibe esta ajuda`);
 }
 
 function parseArgs(argv) {
   let command = 'planos-ensino';
   let outputDir = '';
+  let browser = '';
   let headless = false;
   let help = false;
 
@@ -35,6 +37,13 @@ function parseArgs(argv) {
       }
       outputDir = path.resolve(next);
       i += 1;
+    } else if (arg === '--browser') {
+      const next = argv[i + 1];
+      if (!next || !['brave', 'chrome', 'edge', 'msedge'].includes(next.toLowerCase())) {
+        throw new Error('Informe um navegador válido após --browser: brave, chrome ou edge.');
+      }
+      browser = next.toLowerCase();
+      i += 1;
     } else if (!arg.startsWith('-')) {
       command = arg;
     } else {
@@ -42,11 +51,11 @@ function parseArgs(argv) {
     }
   }
 
-  return { command, outputDir, headless, help };
+  return { command, outputDir, browser, headless, help };
 }
 
 async function main() {
-  const { command, outputDir, headless, help } = parseArgs(process.argv.slice(2));
+  const { command, outputDir, browser, headless, help } = parseArgs(process.argv.slice(2));
 
   if (help) {
     printHelp();
@@ -70,13 +79,14 @@ async function main() {
   console.log('Iniciando coleta de Planos de Ensino da UNIP...');
   console.log(`Pasta de destino: ${finalOutputDir}`);
 
-  const renderer = createHtmlPdfRenderer();
+  const renderer = createHtmlPdfRenderer({ browser });
   let session;
 
   try {
     session = await openUnipSession({
       userDataDir,
       headless,
+      browser,
       logger: console,
     });
 
