@@ -33,6 +33,10 @@ function createPortalServer() {
 <body>
   <button id="btn-pdf" onclick="window.open('/plano.pdf', '_blank')">PDF Direto</button>
   <button id="btn-slow-pdf" onclick="window.open('/plano-lento.pdf', '_blank')">PDF Lento</button>
+  <button id="btn-post-pdf" onclick="document.getElementById('form-post').submit()">PDF POST</button>
+  <button id="btn-blank" onclick="window.open('about:blank', '_blank')">Blank</button>
+  <button id="btn-ajax-write" onclick="openAjaxWrite()">AJAX Write</button>
+  <form id="form-post" action="/plano-post.pdf" method="post" target="_blank"></form>
   <button id="btn-download" onclick="window.open('/plano-download.pdf', '_blank')">Download</button>
   <button id="btn-embed" onclick="window.open('/plano-embed', '_blank')">Embed</button>
   <button id="btn-html" onclick="window.open('/plano-html', '_blank')">HTML Print</button>
@@ -41,6 +45,14 @@ function createPortalServer() {
   <button id="btn-swal" onclick="showSwal()">SweetAlert2</button>
   <div id="swal-host"></div>
   <script>
+    function openAjaxWrite() {
+      var w = window.open('about:blank', '_blank');
+      setTimeout(function () {
+        w.document.open();
+        w.document.write('<html><body><h1>Plano Escrito via AJAX</h1><p>Conteudo real</p></body></html>');
+        w.document.close();
+      }, 250);
+    }
     function showSwal() {
       document.getElementById('swal-host').innerHTML =
         '<div class="swal2-container swal2-shown">' +
@@ -75,6 +87,20 @@ function createPortalServer() {
 
   const server = http.createServer((req, res) => {
     if (req.url === '/plano.pdf') {
+      res.writeHead(200, {
+        'Content-Type': 'application/pdf',
+        'Content-Length': samplePdf.length,
+      });
+      res.end(samplePdf);
+      return;
+    }
+
+    if (req.url === '/plano-post.pdf') {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': 'application/pdf',
         'Content-Length': samplePdf.length,
@@ -169,6 +195,46 @@ test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e mo
     assert.equal(slowRes.status, 'downloaded');
     assert.ok(getSlowPdfRequests() >= 1);
     assert.equal(isExistingValidPdf(slowPath), true);
+
+    const postPath = path.join(tmpDir, 'post', 'post.pdf');
+    const postRes = await captureRowPdf({
+      page,
+      context,
+      triggerClick: () => page.click('#btn-post-pdf'),
+      destPath: postPath,
+      renderHtmlToPdf: renderer.renderHtmlToPdf,
+    });
+    assert.equal(postRes.status, 'downloaded');
+    assert.equal(isExistingValidPdf(postPath), true);
+    assert.equal(fs.readFileSync(postPath).toString('utf8').includes('1 0 obj'), true);
+
+    const ajaxWritePath = path.join(tmpDir, 'ajax-write', 'ajax.pdf');
+    const ajaxWriteRes = await captureRowPdf({
+      page,
+      context,
+      triggerClick: () => page.click('#btn-ajax-write'),
+      destPath: ajaxWritePath,
+      renderHtmlToPdf: renderer.renderHtmlToPdf,
+    });
+    assert.equal(ajaxWriteRes.status, 'downloaded');
+    assert.equal(ajaxWriteRes.mode, 'html-print');
+    assert.equal(isExistingValidPdf(ajaxWritePath), true);
+    assert.ok(fs.statSync(ajaxWritePath).size > 2000);
+
+    const blankPath = path.join(tmpDir, 'blank', 'blank.pdf');
+    await assert.rejects(
+      () =>
+        captureRowPdf({
+          page,
+          context,
+          triggerClick: () => page.click('#btn-blank'),
+          destPath: blankPath,
+          renderHtmlToPdf: renderer.renderHtmlToPdf,
+          timeoutMs: 400,
+        }),
+      /vazia|about:blank/i,
+    );
+    assert.equal(fs.existsSync(blankPath), false);
 
     const downloadPath = path.join(tmpDir, 'download', 'download.pdf');
     const downloadRes = await captureRowPdf({
