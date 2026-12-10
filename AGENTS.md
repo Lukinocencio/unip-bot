@@ -8,7 +8,7 @@
   - `src/cli.js`: roteador de comandos CLI (suporte futuro a `estudos-disciplinares`).
 
 ## Filosofia Ponytail (YAGNI)
-- Única dependência externa permitida: `playwright-core` (reaproveitando Google Chrome / Microsoft Edge locais).
+- Única dependência externa permitida: `playwright-core` (reaproveitando Brave Browser, Google Chrome ou Microsoft Edge locais).
 - Usar recursos nativos do Node.js (`node:test`, `node:assert/strict`, `node:http`, `node:fs`, `node:path`).
 
 ## TDD Estrito e Testes

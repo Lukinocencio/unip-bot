@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchPersistentBrowser } from './browser.js';
 import { installPrintBlocker } from '../modules/planos-ensino/pdf-capturer.js';
 
 export const UNIP_CONTEUDO_URL =
@@ -80,23 +80,6 @@ async function findReadyConteudoPage(context) {
   return null;
 }
 
-async function launchPersistentBrowser(userDataDir, headless) {
-  let lastError;
-  for (const channel of ['chrome', 'msedge']) {
-    try {
-      return await chromium.launchPersistentContext(userDataDir, {
-        channel,
-        headless,
-        acceptDownloads: true,
-        viewport: headless ? { width: 1280, height: 800 } : null,
-      });
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw lastError || new Error('Nenhum navegador compatível (Chrome ou Edge) encontrado.');
-}
-
 /**
  * Abre sessão persistente no portal da UNIP e aguarda login manual se necessário.
  */
@@ -104,11 +87,16 @@ export async function openUnipSession({
   userDataDir,
   targetUrl = UNIP_CONTEUDO_URL,
   headless = false,
+  browser,
   timeoutMs = 300000,
   logger = console,
 } = {}) {
   fs.mkdirSync(userDataDir, { recursive: true });
-  const context = await launchPersistentBrowser(userDataDir, headless);
+  const { context, browserLabel } = await launchPersistentBrowser(userDataDir, {
+    headless,
+    preferredBrowser: browser,
+  });
+  logger.log(`Navegador em uso: ${browserLabel}`);
   await installPrintBlocker(context);
 
   const page = context.pages()[0] || (await context.newPage());

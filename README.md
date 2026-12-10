@@ -43,7 +43,7 @@ unip-bot/
 
 - **Sistema operacional:** Windows (descoberta automática da Área de Trabalho, inclusive quando mapeada no OneDrive).
 - **Node.js:** versão `24.0.0` ou superior.
-- **Navegador instalado:** Google Chrome ou Microsoft Edge. O projeto utiliza `playwright-core` reaproveitando o navegador já instalado no sistema, sem necessidade de baixar binários adicionais.
+- **Navegador instalado:** Brave Browser (prioritário quando detectado), Google Chrome ou Microsoft Edge. O projeto utiliza `playwright-core` reaproveitando o navegador já instalado no sistema, sem necessidade de baixar binários adicionais.
 
 ---
 
@@ -86,6 +86,7 @@ node src/cli.js --help
 | `planos-ensino` | Executa o download de todos os Planos de Ensino disponíveis (comando padrão). |
 | `estudos-disciplinares` | Comando reservado para o módulo futuro da Fase 2. |
 | `--out <caminho>` | Define uma pasta de destino personalizada em vez da Área de Trabalho. |
+| `--browser <brave\|chrome\|edge>` | Escolhe explicitamente o navegador (por padrão, prioriza Brave, depois Chrome e Edge). |
 | `--headless` | Executa o navegador em segundo plano (sem janela visível), útil quando a sessão já está autenticada. |
 | `--help`, `-h` | Exibe as instruções de uso no terminal. |
 
@@ -97,7 +98,7 @@ node src/cli.js planos-ensino --out "C:\Estudos\UNIP"
 
 ### Passo a passo na primeira execução
 
-1. Ao iniciar o comando, o bot abrirá uma janela do Google Chrome (ou Microsoft Edge) apontando para a página de Conteúdo Programático da UNIP (`https://sec2.unip.br/NovaSecretaria/ConteudoProgramatico/ConteudoProgramatico`).
+1. Ao iniciar o comando, o bot abrirá uma janela do Brave Browser (ou Chrome/Edge, caso o Brave não esteja instalado) apontando para a página de Conteúdo Programático da UNIP (`https://sec2.unip.br/NovaSecretaria/ConteudoProgramatico/ConteudoProgramatico`).
 2. Caso você ainda não esteja autenticado, realize o login normalmente na janela aberta e, se necessário, navegue até a tela de **Conteúdo Programático**.
 3. Assim que a tabela com as colunas **Código** e **Disciplina** ficar visível e carregada, o bot assumirá o controle automaticamente, percorrendo todas as páginas e exibindo o progresso no terminal (`[BAIXADO]`, `[JÁ EXISTE]`, `[INDISPONÍVEL]` ou `[FALHA]`).
 4. Ao final, será exibido um resumo completo com os totais processados e a pasta onde os arquivos foram salvos.
