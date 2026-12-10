@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { launchHeadlessBrowser } from '../../core/browser.js';
 import { isValidPdfBuffer } from '../../naming.js';
@@ -47,6 +49,63 @@ async function readDownloadBuffer(download) {
   }
   const tempFile = await download.path();
   return fs.readFileSync(tempFile);
+}
+
+function isCompletePdfBuffer(buffer) {
+  return isValidPdfBuffer(buffer) && buffer.subarray(-1024).includes('%%EOF');
+}
+
+/**
+ * Baixa o PDF pelo Node com os cookies da sessão, aceitando a resposta do IIS da UNIP que fecha a
+ * conexão sem o bloco chunked final (o navegador cancela esse download). Só aceita PDF completo.
+ */
+async function fetchPdfTolerant(context, url, userAgent) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  const client = parsed.protocol === 'https:' ? https : parsed.protocol === 'http:' ? http : null;
+  if (!client) return null;
+
+  const cookies = await context.cookies(url).catch(() => []);
+  const headers = { Accept: 'application/pdf,*/*' };
+  if (userAgent) headers['User-Agent'] = userAgent;
+  if (cookies.length > 0) headers.Cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+
+  const buffer = await new Promise((resolve) => {
+    const chunks = [];
+    const finish = () => resolve(Buffer.concat(chunks));
+    const req = client.get(parsed, { headers, timeout: 30000 }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        resolve(null);
+        return;
+      }
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', finish);
+      res.on('aborted', finish);
+      res.on('error', finish);
+      res.on('close', finish);
+    });
+    req.on('timeout', () => req.destroy(new Error('Tempo esgotado ao baixar o PDF.')));
+    req.on('error', finish);
+  });
+
+  return isCompletePdfBuffer(buffer) ? buffer : null;
+}
+
+async function readDownloadPdf(download, context, userAgent) {
+  const buffer = await readDownloadBuffer(download).catch(() => null);
+  if (isValidPdfBuffer(buffer)) {
+    return buffer;
+  }
+  const refetched = await fetchPdfTolerant(context, download.url(), userAgent);
+  if (refetched) {
+    return refetched;
+  }
+  throw new Error('O navegador cancelou o download do plano de ensino e não foi possível baixá-lo novamente.');
 }
 
 /**
@@ -134,7 +193,10 @@ async function handleSweetAlert(page) {
 async function waitForSweetAlert(page, timeoutMs, signal) {
   const deadline = Date.now() + timeoutMs;
   while (!signal.aborted && Date.now() < deadline) {
-    const result = await handleSweetAlert(page);
+    const result = await handleSweetAlert(page).catch(() => null);
+    if (page.isClosed()) {
+      return null;
+    }
     if (result) {
       return result;
     }
@@ -201,7 +263,7 @@ async function capturePopupPdf(popup, state, context, destPath, renderHtmlToPdf,
     await new Promise((resolve) => setTimeout(resolve, 80));
 
     if (state.capturedDownload) {
-      const buf = await readDownloadBuffer(state.capturedDownload);
+      const buf = await readDownloadPdf(state.capturedDownload, context, state.userAgent);
       writePdfAtomically(destPath, buf);
       return { status: 'downloaded', mode: 'download' };
     }
@@ -301,6 +363,7 @@ export async function captureRowPdf({
     mainStatus: null,
     pendingResponsePromises: [],
     cleanupListeners: null,
+    userAgent: await page.evaluate(() => navigator.userAgent).catch(() => undefined),
   };
 
   let resolveDownloadRace;
@@ -324,16 +387,9 @@ export async function captureRowPdf({
   const onContextRoute = async (route) => {
     const req = route.request();
     const reqUrl = req.url();
-    // POST e navegações fora da página principal (popup) são buscados uma única vez aqui:
-    // com PDF inline o leitor embutido esconde os bytes e o link (param) do portal é de uso único.
-    let isPopupNavigation = false;
-    try {
-      isPopupNavigation = req.isNavigationRequest() && req.frame().page() !== page;
-    } catch {
-      isPopupNavigation = false;
-    }
-    const isHttp = reqUrl.startsWith('http://') || reqUrl.startsWith('https://');
-    if (!isHttp || (req.method() !== 'POST' && !isPopupNavigation)) {
+    // GET da popup não passa por route.fetch: no portal real ele é abortado (a popup ainda não existe).
+    // PDFs inline viram download pela preferência always_open_pdf_externally do perfil.
+    if (req.method() !== 'POST' || (!reqUrl.startsWith('http://') && !reqUrl.startsWith('https://'))) {
       await route.continue().catch(() => {});
       return;
     }
@@ -447,7 +503,7 @@ export async function captureRowPdf({
         writePdfAtomically(destPath, popupState.capturedPdfBuffer);
         return { status: 'downloaded', mode: 'pdf-response' };
       }
-      const buf = await readDownloadBuffer(winner.value);
+      const buf = await readDownloadPdf(winner.value, context, popupState.userAgent);
       writePdfAtomically(destPath, buf);
       return { status: 'downloaded', mode: 'download' };
     }

@@ -212,6 +212,25 @@ export async function launchHeadlessBrowser(options = {}) {
 }
 
 /**
+ * Faz o perfil baixar PDFs em vez de abri-los no leitor embutido, que esconde os bytes do Playwright.
+ * Mescla a chave no Preferences existente sem apagar as demais preferências.
+ */
+export function enablePdfDownloadPreference(userDataDir) {
+  const prefsPath = path.join(userDataDir, 'Default', 'Preferences');
+  let prefs = {};
+  if (fs.existsSync(prefsPath)) {
+    try {
+      prefs = JSON.parse(fs.readFileSync(prefsPath, 'utf8'));
+    } catch {
+      return;
+    }
+  }
+  prefs.plugins = { ...(prefs.plugins || {}), always_open_pdf_externally: true };
+  fs.mkdirSync(path.dirname(prefsPath), { recursive: true });
+  fs.writeFileSync(prefsPath, JSON.stringify(prefs));
+}
+
+/**
  * Inicializa contexto persistente usando o navegador escolhido (ou ordem prioritária).
  */
 export async function launchPersistentBrowser(
@@ -219,6 +238,7 @@ export async function launchPersistentBrowser(
   { headless = false, preferredBrowser, env, existsFn } = {},
 ) {
   const candidates = resolveBrowserCandidates({ preferredBrowser, env, existsFn });
+  enablePdfDownloadPreference(userDataDir);
 
   let lastError;
   for (const candidate of candidates) {

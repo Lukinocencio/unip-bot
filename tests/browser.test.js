@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   findBraveExecutable,
@@ -7,6 +9,7 @@ import {
   resolveBrowserCandidates,
   promptBrowserSelection,
   launchHeadlessBrowser,
+  enablePdfDownloadPreference,
 } from '../src/core/browser.js';
 
 test('findBraveExecutable detecta brave.exe quando presente nos diretórios padrão do Windows', () => {
@@ -131,4 +134,24 @@ test('launchHeadlessBrowser inicializa Brave local em modo headless sem erro', a
   } finally {
     await browser.close();
   }
+});
+
+test('enablePdfDownloadPreference faz o perfil baixar PDFs em vez de abrir no leitor, preservando as outras preferências', () => {
+  const novo = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-pref-novo-'));
+  enablePdfDownloadPreference(novo);
+  const criado = JSON.parse(fs.readFileSync(path.join(novo, 'Default', 'Preferences'), 'utf8'));
+  assert.equal(criado.plugins.always_open_pdf_externally, true);
+
+  const existente = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-pref-existente-'));
+  fs.mkdirSync(path.join(existente, 'Default'));
+  fs.writeFileSync(
+    path.join(existente, 'Default', 'Preferences'),
+    JSON.stringify({ intl: { selected_languages: 'pt-BR' }, plugins: { outro: 1, always_open_pdf_externally: false } }),
+  );
+  enablePdfDownloadPreference(existente);
+  const mesclado = JSON.parse(fs.readFileSync(path.join(existente, 'Default', 'Preferences'), 'utf8'));
+  assert.deepEqual(mesclado, {
+    intl: { selected_languages: 'pt-BR' },
+    plugins: { outro: 1, always_open_pdf_externally: true },
+  });
 });

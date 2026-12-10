@@ -64,3 +64,67 @@ flowchart TD
 ## 6. Decisões a Cargo da Implementação
 - Seletores resilientes de fallback para localizar a tabela de planos (cabeçalhos `Série`, `Código`, `Disciplina`, `Validade`) e o botão clicável da 1ª coluna.
 - Pequeno intervalo entre cliques (ex.: 300–500 ms) e 1 tentativa extra (retry) em erro transitório de rede/timeout por disciplina.
+
+## 7. Adendo — PDF do portal entregue com `chunked` incompleto (2026-12-10)
+
+**Sintoma:** as 81 disciplinas falhavam com "Janela de impressão abriu vazia (about:blank)". O mesmo link aberto à mão mostrava o PDF normalmente.
+
+**Causa comprovada no portal real:** o ícone chama `abrirConteudoProgramatico(param)`, que faz `window.open('DocumentoConteudoProgramatico.aspx?param=...')`. O IIS responde `200 application/pdf` com `Transfer-Encoding: chunked` em **um único bloco** e fecha a conexão **sem o bloco final `0\r\n\r\n`**. O PDF chega inteiro (`%PDF-` … `%%EOF`), mas todo cliente HTTP estrito considera a resposta incompleta:
+
+| Caminho | Resultado |
+|---|---|
+| Leitor de PDF embutido | Mostra o PDF (é tolerante), mas o DOM da popup fica vazio e `response.body()` devolve o invólucro do leitor |
+| Download do navegador | `canceled` (no Brave: "Verifique a conexão com a Internet") |
+| `route.fetch()` / `context.request.get()` | `aborted` |
+| `https.get` do Node | Evento `aborted` **depois** de receber todos os bytes |
+
+O `param` **não** é de uso único: o mesmo link respondeu várias vezes seguidas.
+
+**Correção (duas partes):**
+
+1. `src/core/browser.js`: antes de abrir o perfil persistente, o bot liga a preferência que faz o Chromium **baixar** PDFs em vez de abri-los no leitor. Assim a popup vira um evento `download` na página principal:
+
+```js
+export function enablePdfDownloadPreference(userDataDir) {
+  const prefsPath = path.join(userDataDir, 'Default', 'Preferences');
+  let prefs = {};
+  if (fs.existsSync(prefsPath)) {
+    try {
+      prefs = JSON.parse(fs.readFileSync(prefsPath, 'utf8'));
+    } catch {
+      return;
+    }
+  }
+  prefs.plugins = { ...(prefs.plugins || {}), always_open_pdf_externally: true };
+  fs.mkdirSync(path.dirname(prefsPath), { recursive: true });
+  fs.writeFileSync(prefsPath, JSON.stringify(prefs));
+}
+```
+
+2. `src/modules/planos-ensino/pdf-capturer.js`: quando o navegador cancela esse download, o bot baixa de novo a mesma URL (`download.url()`) pelo Node, com os cookies da sessão, e **aproveita os bytes recebidos mesmo com o `aborted`**. Só aceita o arquivo se começar com `%PDF-` e tiver `%%EOF` no final, para nunca salvar PDF cortado:
+
+```js
+const buffer = await new Promise((resolve) => {
+  const chunks = [];
+  const finish = () => resolve(Buffer.concat(chunks));
+  const req = client.get(parsed, { headers, timeout: 30000 }, (res) => {
+    if (res.statusCode !== 200) {
+      res.resume();
+      resolve(null);
+      return;
+    }
+    res.on('data', (chunk) => chunks.push(chunk));
+    res.on('end', finish);
+    res.on('aborted', finish); // IIS fecha sem o bloco chunked final
+    res.on('error', finish);
+    res.on('close', finish);
+  });
+  req.on('timeout', () => req.destroy(new Error('Tempo esgotado ao baixar o PDF.')));
+  req.on('error', finish);
+});
+return isCompletePdfBuffer(buffer) ? buffer : null; // %PDF- no início e %%EOF no final
+```
+
+**Testes:** `tests/pdf-capturer.test.js` tem um servidor que imita o IIS (`res.write(pdf, () => res.socket.destroy())`, com `Transfer-Encoding: chunked`) e casos de PDF aberto na tela via `window.open` direto. `tests/browser.test.js` cobre a gravação da preferência sem apagar as outras.
+
+**Validação no portal real:** 81 processados, 81 baixados, 0 falhas.
