@@ -154,7 +154,7 @@ async function hasRenderableContent(popup) {
 }
 
 async function waitForPopupReady(popup, state, timeoutMs) {
-  const waitLimit = Math.min(timeoutMs, 10000);
+  const waitLimit = Math.min(Math.max(150, timeoutMs - 250), 10000);
   const deadline = Date.now() + waitLimit;
 
   while (Date.now() < deadline) {
@@ -308,6 +308,11 @@ export async function captureRowPdf({
   };
   page.on('download', onAnyDownload);
 
+  let resolvePdfBufferRace;
+  const pdfBufferPromise = new Promise((resolve) => {
+    resolvePdfBufferRace = resolve;
+  });
+
   const onContextRoute = async (route) => {
     const reqUrl = route.request().url();
     if (!reqUrl.startsWith('http://') && !reqUrl.startsWith('https://')) {
@@ -324,8 +329,13 @@ export async function captureRowPdf({
         popupState.mainStatus = response.status();
       }
 
-      if (!popupState.capturedPdfBuffer && response.ok() && (ct.includes('application/pdf') || isValidPdfBuffer(body))) {
-        popupState.capturedPdfBuffer = body;
+      if (response.ok() && (ct.includes('application/pdf') || isValidPdfBuffer(body))) {
+        if (!popupState.capturedPdfBuffer && isValidPdfBuffer(body)) {
+          popupState.capturedPdfBuffer = body;
+          resolvePdfBufferRace({ kind: 'pdf-buffer', value: body });
+        }
+        await route.abort('aborted').catch(() => {});
+        return;
       }
 
       await route.fulfill({ response, body }).catch(() => {});
@@ -380,21 +390,22 @@ export async function captureRowPdf({
   };
   context.on('page', onContextPage);
 
-  let timeoutId;
-  const timeoutPromise = new Promise((_, reject) => {
-    timeoutId = setTimeout(() => {
-      reject(new Error(`Tempo esgotado (${timeoutMs} ms) aguardando resposta da janela de impressão ou download.`));
-    }, timeoutMs);
-  });
-
   const swalPromise = waitForSweetAlert(page, timeoutMs, controller.signal).then((s) =>
     s ? { kind: 'swal', value: s } : null,
   );
 
+  let timeoutId;
   try {
     await triggerClick();
 
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(new Error(`Tempo esgotado (${timeoutMs} ms) aguardando resposta da janela de impressão ou download.`));
+      }, timeoutMs);
+    });
+
     const winner = await Promise.race([
+      pdfBufferPromise,
       popupPromise,
       downloadPromise,
       swalPromise.then((res) => res || new Promise(() => {})),
@@ -404,11 +415,20 @@ export async function captureRowPdf({
     clearTimeout(timeoutId);
     controller.abort();
 
+    if (winner.kind === 'pdf-buffer') {
+      writePdfAtomically(destPath, winner.value);
+      return { status: 'downloaded', mode: 'pdf-response' };
+    }
+
     if (winner.kind === 'swal') {
       return winner.value;
     }
 
     if (winner.kind === 'download') {
+      if (popupState.capturedPdfBuffer) {
+        writePdfAtomically(destPath, popupState.capturedPdfBuffer);
+        return { status: 'downloaded', mode: 'pdf-response' };
+      }
       const buf = await readDownloadBuffer(winner.value);
       writePdfAtomically(destPath, buf);
       return { status: 'downloaded', mode: 'download' };
