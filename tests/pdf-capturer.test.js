@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { isExistingValidPdf } from '../src/naming.js';
+import { launchPersistentBrowser } from '../src/core/browser.js';
 import {
   installPrintBlocker,
   createHtmlPdfRenderer,
@@ -41,6 +42,9 @@ function createPortalServer() {
   <button id="btn-download" onclick="window.open('/plano-download.pdf', '_blank')">Download</button>
   <button id="btn-unip-delayed" onclick="openUnipDelayed()">UNIP Delayed Download</button>
   <button id="btn-unip-inline" onclick="openUnipInline()">UNIP Inline Uso Único</button>
+  <input type="image" id="btn-unip-direto" title="Imprimir" onclick="abrirConteudoProgramatico('INLINE')">
+  <input type="image" id="btn-unip-direto-lento" title="Imprimir" onclick="abrirConteudoProgramatico('INLINE&lento=1')">
+  <input type="image" id="btn-unip-iis" title="Imprimir" onclick="abrirConteudoProgramatico('IIS')">
   <button id="btn-embed" onclick="window.open('/plano-embed', '_blank')">Embed</button>
   <button id="btn-html" onclick="window.open('/plano-html', '_blank')">HTML Print</button>
   <button id="btn-noop" onclick="window.__noopClicked = true">Sem Resposta</button>
@@ -67,6 +71,9 @@ function createPortalServer() {
       setTimeout(function () {
         w.location.href = '/DocumentoConteudoProgramatico.aspx?param=INLINE';
       }, 300);
+    }
+    function abrirConteudoProgramatico(param) {
+      window.open('/DocumentoConteudoProgramatico.aspx?param=' + param, '_blank');
     }
     function showSwal() {
       document.getElementById('swal-host').innerHTML =
@@ -146,15 +153,30 @@ function createPortalServer() {
       return;
     }
 
-    if (req.url === '/DocumentoConteudoProgramatico.aspx?param=INLINE') {
+    if (req.url === '/DocumentoConteudoProgramatico.aspx?param=IIS') {
+      // Imita o IIS da UNIP: um único bloco chunked e conexão fechada sem o bloco final 0\r\n\r\n.
+      if (!/sessao=ok/.test(req.headers.cookie || '')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<html><head><title>UNIVERSIDADE PAULISTA – UNIP</title></head><body>Sessão expirada</body></html>');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Transfer-Encoding': 'chunked' });
+      res.write(samplePdf, () => res.socket.destroy());
+      return;
+    }
+
+    if (req.url.startsWith('/DocumentoConteudoProgramatico.aspx?param=INLINE')) {
       inlineRequests += 1;
+      const delayMs = req.url.includes('lento=1') ? 700 : 0;
       if (inlineRequests > 1) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end('<html><head><title>UNIVERSIDADE PAULISTA – UNIP</title></head><body>Link expirado</body></html>');
         return;
       }
-      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': samplePdf.length });
-      res.end(samplePdf);
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': samplePdf.length });
+        res.end(samplePdf);
+      }, delayMs);
       return;
     }
 
@@ -374,24 +396,28 @@ test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e mo
   }
 });
 
-test('captureRowPdf captura PDF inline exibido no leitor do navegador com link de uso único', async () => {
+for (const [buttonId, descricao] of [
+  ['#btn-unip-inline', 'popup about:blank redirecionada'],
+  ['#btn-unip-direto', 'window.open direto como no portal'],
+  ['#btn-unip-direto-lento', 'window.open direto com servidor lento'],
+]) test(`captureRowPdf captura PDF inline de uso único no leitor do navegador (${descricao})`, async () => {
   const { server, getInlineRequests } = createPortalServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-inline-'));
-  const browser = await launchBrowser();
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-inline-perfil-'));
+  const { context } = await launchPersistentBrowser(profileDir, { headless: true, preferredBrowser: 'chrome' });
 
   try {
-    const context = await browser.newContext({ acceptDownloads: true });
     await installPrintBlocker(context);
-    const page = await context.newPage();
+    const page = context.pages()[0] || (await context.newPage());
     await page.goto(`http://127.0.0.1:${port}`);
 
     const destPath = path.join(tmpDir, 'inline', 'inline.pdf');
     const result = await captureRowPdf({
       page,
       context,
-      triggerClick: () => page.click('#btn-unip-inline'),
+      triggerClick: () => page.click(buttonId),
       destPath,
       renderHtmlToPdf: async () => {
         throw new Error('Não deveria converter HTML quando o servidor entregou PDF.');
@@ -403,7 +429,73 @@ test('captureRowPdf captura PDF inline exibido no leitor do navegador com link d
     assert.equal(getInlineRequests(), 1);
     assert.equal(context.pages().length, 1);
   } finally {
+    await context.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('captureRowPdf não derruba o processo quando a janela do portal é fechada', async () => {
+  const browser = await launchBrowser();
+  const unhandled = [];
+  const onUnhandled = (err) => unhandled.push(err);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.setContent('<p>portal</p>');
+    await assert.rejects(
+      () =>
+        captureRowPdf({
+          page,
+          context,
+          triggerClick: () => page.close(),
+          destPath: path.join(os.tmpdir(), 'unip-fechada', 'x.pdf'),
+          renderHtmlToPdf: async () => Buffer.alloc(0),
+          timeoutMs: 600,
+        }),
+      /Tempo esgotado/,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(unhandled.map((e) => e.message), []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
     await browser.close();
+  }
+});
+
+test('captureRowPdf salva PDF do IIS da UNIP que fecha a conexão sem o bloco chunked final', async () => {
+  const { server } = createPortalServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-iis-'));
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-iis-perfil-'));
+  const { context } = await launchPersistentBrowser(profileDir, { headless: true, preferredBrowser: 'chrome' });
+
+  try {
+    await context.addCookies([{ name: 'sessao', value: 'ok', url: baseUrl }]);
+    await installPrintBlocker(context);
+    const page = context.pages()[0] || (await context.newPage());
+    await page.goto(baseUrl);
+
+    const destPath = path.join(tmpDir, 'iis', 'iis.pdf');
+    const result = await captureRowPdf({
+      page,
+      context,
+      triggerClick: () => page.click('#btn-unip-iis'),
+      destPath,
+      renderHtmlToPdf: async () => {
+        throw new Error('Não deveria converter HTML quando o servidor entregou PDF.');
+      },
+    });
+    assert.equal(result.status, 'downloaded');
+    assert.equal(isExistingValidPdf(destPath), true);
+    const salvo = fs.readFileSync(destPath).toString('latin1');
+    assert.equal(salvo.includes('1 0 obj'), true);
+    assert.equal(salvo.trimEnd().endsWith('%%EOF'), true);
+    assert.equal(context.pages().length, 1);
+  } finally {
+    await context.close();
     await new Promise((resolve) => server.close(resolve));
   }
 });
