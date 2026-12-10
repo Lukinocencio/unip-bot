@@ -11,10 +11,11 @@ import {
   resolveRowTarget,
 } from '../src/naming.js';
 
-test('buildDisciplineKey formata NOME_DISCIPLINA_CÓDIGO e remove caracteres inválidos do Windows', () => {
+test('buildDisciplineKey formata SEMESTRE_NOME_DISCIPLINA_CÓDIGO e remove caracteres inválidos do Windows', () => {
+  assert.equal(buildDisciplineKey('FISICA PARA COMPUTACAO', '75B4', '01'), '01_FISICA_PARA_COMPUTACAO_75B4');
+  assert.equal(buildDisciplineKey('INTERPRETAÇÃO E PROD TEXTOS', 'D277', '1'), '01_INTERPRETAÇÃO_E_PROD_TEXTOS_D277');
+  assert.equal(buildDisciplineKey(' ../TOPICOS: WEB / API.. ', ' D86B. ', '02'), '02_TOPICOS_WEB_API_D86B');
   assert.equal(buildDisciplineKey('FISICA PARA COMPUTACAO', '75B4'), 'FISICA_PARA_COMPUTACAO_75B4');
-  assert.equal(buildDisciplineKey('INTERPRETAÇÃO E PROD TEXTOS', 'D277'), 'INTERPRETAÇÃO_E_PROD_TEXTOS_D277');
-  assert.equal(buildDisciplineKey(' ../TOPICOS: WEB / API.. ', ' D86B. '), 'TOPICOS_WEB_API_D86B');
   assert.equal(sanitizeSegment('CON'), '_CON');
 });
 
@@ -39,21 +40,24 @@ test('isExistingValidPdf aceita apenas arquivos existentes com cabeçalho %PDF-'
 test('resolveRowTarget trata colisão de mesmo código com validades distintas e retomada idempotente', () => {
   const baseDir = 'C:\\Desktop\\Planos de Ensino UNIP';
   const existingFiles = new Set([
-    path.join(baseDir, 'FISICA_PARA_COMPUTACAO_75B4', 'FISICA_PARA_COMPUTACAO_75B4.pdf'),
+    path.join(baseDir, '01_FISICA_PARA_COMPUTACAO_75B4', '01_FISICA_PARA_COMPUTACAO_75B4.pdf'),
   ]);
   const seenKeys = new Set();
 
   const first = resolveRowTarget(
-    { disciplina: 'FISICA PARA COMPUTACAO', codigo: '75B4', validade: '2019/1 - 9999/9' },
+    { serie: '01', disciplina: 'FISICA PARA COMPUTACAO', codigo: '75B4', validade: '2019/1 - 9999/9' },
     baseDir,
     seenKeys,
     (p) => existingFiles.has(p),
   );
   assert.equal(first.alreadyExists, true);
-  assert.equal(first.pdfPath, path.join(baseDir, 'FISICA_PARA_COMPUTACAO_75B4', 'FISICA_PARA_COMPUTACAO_75B4.pdf'));
+  assert.equal(
+    first.pdfPath,
+    path.join(baseDir, '01_FISICA_PARA_COMPUTACAO_75B4', '01_FISICA_PARA_COMPUTACAO_75B4.pdf'),
+  );
 
   const second = resolveRowTarget(
-    { disciplina: 'FISICA PARA COMPUTACAO', codigo: '75B4', validade: '2016/1 - 2018/2' },
+    { serie: '01', disciplina: 'FISICA PARA COMPUTACAO', codigo: '75B4', validade: '2016/1 - 2018/2' },
     baseDir,
     seenKeys,
     (p) => existingFiles.has(p),
@@ -61,17 +65,17 @@ test('resolveRowTarget trata colisão de mesmo código com validades distintas e
   assert.equal(second.alreadyExists, false);
   assert.equal(
     second.pdfPath,
-    path.join(baseDir, 'FISICA_PARA_COMPUTACAO_75B4', 'FISICA_PARA_COMPUTACAO_75B4_2016_1_2018_2.pdf'),
+    path.join(baseDir, '01_FISICA_PARA_COMPUTACAO_75B4', '01_FISICA_PARA_COMPUTACAO_75B4_2016_1_2018_2.pdf'),
   );
 
   const third = resolveRowTarget(
-    { disciplina: 'FISICA PARA COMPUTACAO', codigo: '75B4', validade: '2016/1 - 2018/2' },
+    { serie: '01', disciplina: 'FISICA PARA COMPUTACAO', codigo: '75B4', validade: '2016/1 - 2018/2' },
     baseDir,
     seenKeys,
     (p) => existingFiles.has(p),
   );
   assert.equal(
     third.pdfPath,
-    path.join(baseDir, 'FISICA_PARA_COMPUTACAO_75B4', 'FISICA_PARA_COMPUTACAO_75B4_2016_1_2018_2_2.pdf'),
+    path.join(baseDir, '01_FISICA_PARA_COMPUTACAO_75B4', '01_FISICA_PARA_COMPUTACAO_75B4_2016_1_2018_2_2.pdf'),
   );
 });
