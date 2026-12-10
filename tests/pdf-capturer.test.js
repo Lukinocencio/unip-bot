@@ -26,6 +26,7 @@ async function launchBrowser() {
 function createPortalServer() {
   const samplePdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
   let slowPdfRequests = 0;
+  let inlineRequests = 0;
 
   const mainHtml = `<!doctype html>
 <html lang="pt-BR">
@@ -39,6 +40,7 @@ function createPortalServer() {
   <form id="form-post" action="/plano-post.pdf" method="post" target="_blank"></form>
   <button id="btn-download" onclick="window.open('/plano-download.pdf', '_blank')">Download</button>
   <button id="btn-unip-delayed" onclick="openUnipDelayed()">UNIP Delayed Download</button>
+  <button id="btn-unip-inline" onclick="openUnipInline()">UNIP Inline Uso Único</button>
   <button id="btn-embed" onclick="window.open('/plano-embed', '_blank')">Embed</button>
   <button id="btn-html" onclick="window.open('/plano-html', '_blank')">HTML Print</button>
   <button id="btn-noop" onclick="window.__noopClicked = true">Sem Resposta</button>
@@ -59,6 +61,12 @@ function createPortalServer() {
       setTimeout(function () {
         w.location.href = '/DocumentoConteudoProgramatico.aspx?param=TESTE';
       }, 350);
+    }
+    function openUnipInline() {
+      var w = window.open('about:blank', '_blank');
+      setTimeout(function () {
+        w.location.href = '/DocumentoConteudoProgramatico.aspx?param=INLINE';
+      }, 300);
     }
     function showSwal() {
       document.getElementById('swal-host').innerHTML =
@@ -138,6 +146,18 @@ function createPortalServer() {
       return;
     }
 
+    if (req.url === '/DocumentoConteudoProgramatico.aspx?param=INLINE') {
+      inlineRequests += 1;
+      if (inlineRequests > 1) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<html><head><title>UNIVERSIDADE PAULISTA – UNIP</title></head><body>Link expirado</body></html>');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': samplePdf.length });
+      res.end(samplePdf);
+      return;
+    }
+
     if (req.url.startsWith('/DocumentoConteudoProgramatico.aspx')) {
       setTimeout(() => {
         res.writeHead(200, {
@@ -172,7 +192,7 @@ function createPortalServer() {
     res.end(mainHtml);
   });
 
-  return { server, getSlowPdfRequests: () => slowPdfRequests };
+  return { server, getSlowPdfRequests: () => slowPdfRequests, getInlineRequests: () => inlineRequests };
 }
 
 test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e modal SweetAlert2', async () => {
@@ -349,6 +369,40 @@ test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e mo
     );
   } finally {
     await renderer.close();
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('captureRowPdf captura PDF inline exibido no leitor do navegador com link de uso único', async () => {
+  const { server, getInlineRequests } = createPortalServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-inline-'));
+  const browser = await launchBrowser();
+
+  try {
+    const context = await browser.newContext({ acceptDownloads: true });
+    await installPrintBlocker(context);
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${port}`);
+
+    const destPath = path.join(tmpDir, 'inline', 'inline.pdf');
+    const result = await captureRowPdf({
+      page,
+      context,
+      triggerClick: () => page.click('#btn-unip-inline'),
+      destPath,
+      renderHtmlToPdf: async () => {
+        throw new Error('Não deveria converter HTML quando o servidor entregou PDF.');
+      },
+    });
+    assert.equal(result.status, 'downloaded');
+    assert.equal(isExistingValidPdf(destPath), true);
+    assert.equal(fs.readFileSync(destPath).toString('utf8').includes('1 0 obj'), true);
+    assert.equal(getInlineRequests(), 1);
+    assert.equal(context.pages().length, 1);
+  } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));
   }

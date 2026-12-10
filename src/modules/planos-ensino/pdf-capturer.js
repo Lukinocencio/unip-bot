@@ -324,7 +324,16 @@ export async function captureRowPdf({
   const onContextRoute = async (route) => {
     const req = route.request();
     const reqUrl = req.url();
-    if (req.method() !== 'POST' || (!reqUrl.startsWith('http://') && !reqUrl.startsWith('https://'))) {
+    // POST e navegações fora da página principal (popup) são buscados uma única vez aqui:
+    // com PDF inline o leitor embutido esconde os bytes e o link (param) do portal é de uso único.
+    let isPopupNavigation = false;
+    try {
+      isPopupNavigation = req.isNavigationRequest() && req.frame().page() !== page;
+    } catch {
+      isPopupNavigation = false;
+    }
+    const isHttp = reqUrl.startsWith('http://') || reqUrl.startsWith('https://');
+    if (!isHttp || (req.method() !== 'POST' && !isPopupNavigation)) {
       await route.continue().catch(() => {});
       return;
     }
