@@ -56,8 +56,16 @@ function isCompletePdfBuffer(buffer) {
 }
 
 /**
- * Baixa o PDF pelo Node com os cookies da sessão, aceitando a resposta do IIS da UNIP que fecha a
- * conexão sem o bloco chunked final (o navegador cancela esse download). Só aceita PDF completo.
+ * Baixa o PDF pelo Node com os cookies da sessão. Só aceita PDF completo (%PDF- ... %%EOF).
+ *
+ * Por quê: o IIS da UNIP responde DocumentoConteudoProgramatico.aspx com Transfer-Encoding:
+ * chunked em um único bloco e fecha a conexão SEM o bloco final 0\r\n\r\n. O PDF chega
+ * inteiro, mas todo cliente HTTP estrito trata a resposta como incompleta:
+ *   - download do navegador: "canceled" (no Brave: "Verifique a conexão com a Internet");
+ *   - route.fetch() e context.request.get(): "aborted";
+ *   - https.get do Node: evento "aborted" depois de já ter recebido todos os bytes.
+ * Por isso os eventos aborted/error/close também finalizam com o que chegou. O link (param)
+ * não é de uso único, então refazer a requisição é seguro.
  */
 async function fetchPdfTolerant(context, url, userAgent) {
   let parsed;
@@ -85,7 +93,7 @@ async function fetchPdfTolerant(context, url, userAgent) {
       }
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', finish);
-      res.on('aborted', finish);
+      res.on('aborted', finish); // IIS fecha sem o bloco chunked final
       res.on('error', finish);
       res.on('close', finish);
     });
@@ -387,8 +395,9 @@ export async function captureRowPdf({
   const onContextRoute = async (route) => {
     const req = route.request();
     const reqUrl = req.url();
-    // GET da popup não passa por route.fetch: no portal real ele é abortado (a popup ainda não existe).
-    // PDFs inline viram download pela preferência always_open_pdf_externally do perfil.
+    // GET da popup não passa por route.fetch: no portal real ele termina em "aborted" (resposta
+    // chunked sem bloco final). PDFs inline viram download pela preferência
+    // always_open_pdf_externally (browser.js) e são lidos por readDownloadPdf.
     if (req.method() !== 'POST' || (!reqUrl.startsWith('http://') && !reqUrl.startsWith('https://'))) {
       await route.continue().catch(() => {});
       return;

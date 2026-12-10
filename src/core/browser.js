@@ -212,8 +212,13 @@ export async function launchHeadlessBrowser(options = {}) {
 }
 
 /**
- * Faz o perfil baixar PDFs em vez de abri-los no leitor embutido, que esconde os bytes do Playwright.
+ * Faz o perfil baixar PDFs em vez de abri-los no leitor embutido.
  * Mescla a chave no Preferences existente sem apagar as demais preferências.
+ *
+ * Por quê: o portal abre DocumentoConteudoProgramatico.aspx via window.open e responde
+ * application/pdf inline. No leitor embutido o DOM da popup fica vazio e response.body()
+ * devolve o invólucro do leitor, não o PDF. Com always_open_pdf_externally a popup vira um
+ * evento `download` na página principal, tratado por readDownloadPdf em pdf-capturer.js.
  */
 export function enablePdfDownloadPreference(userDataDir) {
   const prefsPath = path.join(userDataDir, 'Default', 'Preferences');
