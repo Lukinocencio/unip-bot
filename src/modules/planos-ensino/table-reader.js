@@ -22,6 +22,13 @@ export async function extractVisibleRows(page) {
     let colMap = null;
 
     for (const table of tables) {
+      const style = window.getComputedStyle(table);
+      const rect = table.getBoundingClientRect();
+      if (style.display === 'none' || style.visibility === 'hidden' || rect.width === 0 || rect.height === 0) {
+        continue;
+      }
+      if (table.querySelectorAll('tbody tr').length === 0) continue;
+
       const headers = Array.from(table.querySelectorAll('thead th, tr:first-child th'));
       if (headers.length === 0) continue;
 
@@ -92,6 +99,13 @@ export async function triggerRowPrintClick(page, rowIndex) {
     let colMap = null;
 
     for (const table of tables) {
+      const style = window.getComputedStyle(table);
+      const rect = table.getBoundingClientRect();
+      if (style.display === 'none' || style.visibility === 'hidden' || rect.width === 0 || rect.height === 0) {
+        continue;
+      }
+      if (table.querySelectorAll('tbody tr').length === 0) continue;
+
       const headers = Array.from(table.querySelectorAll('thead th, tr:first-child th'));
       if (headers.length === 0) continue;
       const normalizedHeaders = headers.map((th) => norm(th.textContent));

@@ -32,8 +32,29 @@ function createRunnerServer() {
   <p>Faça login na Secretaria Online</p>
   <script>
     setTimeout(function () {
-      window.location.href = '/conteudo';
-    }, 180);
+      window.location.href = '/conteudo-ajax';
+    }, 150);
+  </script>
+</body>
+</html>`;
+
+  const conteudoAjaxHtml = `<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>Conteúdo AJAX</title></head>
+<body>
+  <div id="grid_processing" class="dataTables_processing">Carregando...</div>
+  <table>
+    <thead>
+      <tr><th></th><th>Série</th><th>Código</th><th>Disciplina</th><th>Validade</th></tr>
+    </thead>
+    <tbody id="ajax-body"></tbody>
+  </table>
+  <script>
+    setTimeout(function () {
+      document.getElementById('ajax-body').innerHTML =
+        '<tr><td><a href="#">Print</a></td><td>01</td><td>75B4</td><td>FISICA PARA COMPUTACAO</td><td>2019/1 - 9999/9</td></tr>';
+      document.getElementById('grid_processing').style.display = 'none';
+    }, 280);
   </script>
 </body>
 </html>`;
@@ -117,6 +138,12 @@ function createRunnerServer() {
       return;
     }
 
+    if (req.url === '/conteudo-ajax') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(conteudoAjaxHtml);
+      return;
+    }
+
     if (req.url === '/plano-retry.pdf') {
       pdfAttempts += 1;
       if (pdfAttempts === 1) {
@@ -187,6 +214,8 @@ test('openUnipSession aguarda login assistido e detecta tabela pronta', async ()
 
   try {
     assert.ok(logs.some((m) => m.includes('Aguardando login manual no portal da UNIP')));
+    const rowsCount = await session.page.evaluate(() => document.querySelectorAll('tbody tr').length);
+    assert.equal(rowsCount, 1);
     const printType = await session.page.evaluate(() => {
       window.print();
       return typeof window.print;

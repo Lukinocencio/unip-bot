@@ -45,17 +45,39 @@ async function isConteudoTableVisible(page) {
           .trim()
           .toLowerCase();
 
+      const processing = Array.from(document.querySelectorAll('.dataTables_processing')).some((el) => {
+        const s = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      });
+      if (processing) return false;
+
       const tables = Array.from(document.querySelectorAll('table'));
       return tables.some((table) => {
+        const s = window.getComputedStyle(table);
         const rect = table.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0) return false;
+        if (s.display === 'none' || s.visibility === 'hidden' || rect.width === 0 || rect.height === 0) {
+          return false;
+        }
         const headers = Array.from(table.querySelectorAll('thead th, tr:first-child th')).map((th) =>
           norm(th.textContent),
         );
-        return headers.some((h) => h.includes('codigo')) && headers.some((h) => h.includes('disciplina'));
+        const hasHeaders =
+          headers.some((h) => h.includes('codigo')) && headers.some((h) => h.includes('disciplina'));
+        if (!hasHeaders) return false;
+        return table.querySelectorAll('tbody tr').length > 0;
       });
     })
     .catch(() => false);
+}
+
+async function findReadyConteudoPage(context) {
+  for (const p of context.pages()) {
+    if (!p.isClosed() && (await isConteudoTableVisible(p))) {
+      return p;
+    }
+  }
+  return null;
 }
 
 async function launchPersistentBrowser(userDataDir, headless) {
@@ -92,27 +114,27 @@ export async function openUnipSession({
   const page = context.pages()[0] || (await context.newPage());
   await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
 
-  let ready = await isConteudoTableVisible(page);
-  if (!ready) {
+  let activePage = await findReadyConteudoPage(context);
+  if (!activePage) {
     logger.log(
       'Aguardando login manual no portal da UNIP... Após entrar, navegue (se necessário) até Conteúdo Programático.',
     );
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      ready = await isConteudoTableVisible(page);
-      if (ready) break;
+      activePage = await findReadyConteudoPage(context);
+      if (activePage) break;
       await page.waitForTimeout(250);
     }
   }
 
-  if (!ready) {
+  if (!activePage) {
     await context.close().catch(() => {});
     throw new Error('Tempo esgotado aguardando a tabela de Conteúdo Programático ficar visível.');
   }
 
   return {
     context,
-    page,
+    page: activePage,
     close: async () => {
       await context.close();
     },

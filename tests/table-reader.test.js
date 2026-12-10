@@ -25,6 +25,10 @@ function createMockServer() {
 <head><meta charset="utf-8"><title>Conteúdo Programático</title></head>
 <body>
   <div id="grid_wrapper" class="dataTables_wrapper">
+    <table style="display:none">
+      <thead><tr><th></th><th>Série</th><th>Código</th><th>Disciplina</th><th>Validade</th></tr></thead>
+      <tbody><tr><td></td><td>00</td><td>HIDE</td><td>OCULTA</td><td>2020</td></tr></tbody>
+    </table>
     <table id="tabela-planos">
       <thead>
         <tr>
