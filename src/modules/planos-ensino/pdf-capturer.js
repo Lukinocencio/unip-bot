@@ -120,8 +120,13 @@ async function handleSweetAlert(page) {
   }
 
   const reason = await popup.evaluate((el) => {
-    const bodyEl = el.querySelector('.swal2-html-container, #swal2-content, .swal2-content, .swal2-title');
-    return (bodyEl?.textContent || el.textContent || 'Plano de ensino indisponível').trim();
+    const selectors = ['.swal2-html-container', '#swal2-content', '.swal2-content', '.swal2-title'];
+    for (const sel of selectors) {
+      const node = el.querySelector(sel);
+      const text = node?.textContent?.trim();
+      if (text) return text;
+    }
+    return 'Plano de ensino indisponível';
   });
 
   const confirmBtn = page.locator('.swal2-confirm, .swal2-close').first();
@@ -150,8 +155,14 @@ async function waitForSweetAlert(page, timeoutMs, signal) {
 
 async function capturePopupPdf(popup, state, context, destPath, renderHtmlToPdf, timeoutMs) {
   try {
-    await popup.waitForLoadState('domcontentloaded', { timeout: Math.min(timeoutMs, 6000) }).catch(() => {});
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    if (popup.url() === 'about:blank' && state.pendingResponsePromises.length === 0 && !state.capturedDownload) {
+      await popup.waitForEvent('response', { timeout: Math.min(timeoutMs, 5000) }).catch(() => {});
+    }
+    await popup.waitForLoadState('load', { timeout: Math.min(timeoutMs, 8000) }).catch(() => {});
+    if (state.pendingResponsePromises.length > 0) {
+      await Promise.allSettled(state.pendingResponsePromises);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     if (state.capturedDownload) {
       const buf = await readDownloadBuffer(state.capturedDownload);
@@ -180,14 +191,25 @@ async function capturePopupPdf(popup, state, context, destPath, renderHtmlToPdf,
       })
       .catch(() => null);
 
-    if (embedSrc && !embedSrc.startsWith('about:') && !embedSrc.startsWith('chrome-extension:')) {
-      const resolvedUrl = new URL(embedSrc, popup.url() || 'http://127.0.0.1').href;
-      const res = await context.request.get(resolvedUrl);
-      if (res.ok()) {
-        const buf = await res.body();
-        if (isValidPdfBuffer(buf)) {
-          writePdfAtomically(destPath, buf);
-          return { status: 'downloaded', mode: 'embed' };
+    if (embedSrc) {
+      let resolvedUrl = null;
+      try {
+        const parsed = new URL(embedSrc, popup.url() || 'http://127.0.0.1');
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          resolvedUrl = parsed.href;
+        }
+      } catch {
+        resolvedUrl = null;
+      }
+
+      if (resolvedUrl) {
+        const res = await context.request.get(resolvedUrl).catch(() => null);
+        if (res && res.ok()) {
+          const buf = await res.body().catch(() => null);
+          if (isValidPdfBuffer(buf)) {
+            writePdfAtomically(destPath, buf);
+            return { status: 'downloaded', mode: 'embed' };
+          }
         }
       }
     }
@@ -237,32 +259,44 @@ export async function captureRowPdf({
     capturedDownload: null,
     capturedPdfBuffer: null,
     mainStatus: null,
+    pendingResponsePromises: [],
     cleanupListeners: null,
   };
 
+  let resolveDownloadRace;
+  const downloadPromise = new Promise((resolve) => {
+    resolveDownloadRace = resolve;
+  });
+
   const onAnyDownload = (dl) => {
-    if (!popupState.capturedDownload) popupState.capturedDownload = dl;
+    if (!popupState.capturedDownload) {
+      popupState.capturedDownload = dl;
+      resolveDownloadRace({ kind: 'download', value: dl });
+    }
   };
   page.on('download', onAnyDownload);
 
   const attachPopupListeners = (popup) => {
-    const onPopupResponse = async (res) => {
-      try {
-        if (res.frame() === popup.mainFrame()) {
-          popupState.mainStatus = res.status();
-        }
-        if (popupState.capturedPdfBuffer) return;
-        const headers = res.headers();
-        const ct = (headers['content-type'] || '').toLowerCase();
-        if (ct.includes('application/pdf') && res.ok()) {
-          const buf = await res.body();
-          if (isValidPdfBuffer(buf)) {
-            popupState.capturedPdfBuffer = buf;
+    const onPopupResponse = (res) => {
+      const task = (async () => {
+        try {
+          if (res.frame() === popup.mainFrame()) {
+            popupState.mainStatus = res.status();
           }
+          if (popupState.capturedPdfBuffer) return;
+          const headers = res.headers();
+          const ct = (headers['content-type'] || '').toLowerCase();
+          if (ct.includes('application/pdf') && res.ok()) {
+            const buf = await res.body();
+            if (isValidPdfBuffer(buf)) {
+              popupState.capturedPdfBuffer = buf;
+            }
+          }
+        } catch {
+          // Resposta abortada por download/redirecionamento
         }
-      } catch {
-        // Resposta abortada por download/redirecionamento
-      }
+      })();
+      popupState.pendingResponsePromises.push(task);
     };
     popup.on('download', onAnyDownload);
     popup.on('response', onPopupResponse);
@@ -286,15 +320,16 @@ export async function captureRowPdf({
   };
   context.on('page', onContextPage);
 
-  const downloadPromise = page
-    .waitForEvent('download', { timeout: timeoutMs })
-    .then((d) => ({ kind: 'download', value: d }));
+  let timeoutId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error(`Tempo esgotado (${timeoutMs} ms) aguardando resposta da janela de impressão ou download.`));
+    }, timeoutMs);
+  });
 
   const swalPromise = waitForSweetAlert(page, timeoutMs, controller.signal).then((s) =>
     s ? { kind: 'swal', value: s } : null,
   );
-
-  downloadPromise.catch(() => {});
 
   try {
     await triggerClick();
@@ -303,8 +338,10 @@ export async function captureRowPdf({
       popupPromise,
       downloadPromise,
       swalPromise.then((res) => res || new Promise(() => {})),
+      timeoutPromise,
     ]);
 
+    clearTimeout(timeoutId);
     controller.abort();
 
     if (winner.kind === 'swal') {
@@ -323,6 +360,7 @@ export async function captureRowPdf({
 
     throw new Error('Nenhum resultado capturado após clicar na linha.');
   } finally {
+    clearTimeout(timeoutId);
     controller.abort();
     page.off('download', onAnyDownload);
     context.off('page', onContextPage);

@@ -25,15 +25,18 @@ async function launchBrowser() {
 
 function createPortalServer() {
   const samplePdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
+  let slowPdfRequests = 0;
 
   const mainHtml = `<!doctype html>
 <html lang="pt-BR">
 <head><meta charset="utf-8"><title>Portal Teste</title></head>
 <body>
   <button id="btn-pdf" onclick="window.open('/plano.pdf', '_blank')">PDF Direto</button>
+  <button id="btn-slow-pdf" onclick="window.open('/plano-lento.pdf', '_blank')">PDF Lento</button>
   <button id="btn-download" onclick="window.open('/plano-download.pdf', '_blank')">Download</button>
   <button id="btn-embed" onclick="window.open('/plano-embed', '_blank')">Embed</button>
   <button id="btn-html" onclick="window.open('/plano-html', '_blank')">HTML Print</button>
+  <button id="btn-noop" onclick="window.__noopClicked = true">Sem Resposta</button>
   <button id="btn-err500" onclick="window.open('/erro-500', '_blank')">Erro 500</button>
   <button id="btn-swal" onclick="showSwal()">SweetAlert2</button>
   <div id="swal-host"></div>
@@ -42,6 +45,7 @@ function createPortalServer() {
       document.getElementById('swal-host').innerHTML =
         '<div class="swal2-container swal2-shown">' +
           '<div class="swal2-popup">' +
+            '<h2 class="swal2-title" style="display:none"></h2>' +
             '<div class="swal2-html-container">Plano não cadastrado</div>' +
             '<button class="swal2-confirm" onclick="document.getElementById(\\'swal-host\\').innerHTML = \\'\\'">OK</button>' +
           '</div>' +
@@ -63,18 +67,31 @@ function createPortalServer() {
 <html lang="pt-BR">
 <head><meta charset="utf-8"><title>Plano de Ensino</title></head>
 <body onload="window.print()">
+  <iframe src="javascript:false"></iframe>
   <h1>Plano Física</h1>
   <p>Ementa da disciplina de Física para Computação.</p>
 </body>
 </html>`;
 
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     if (req.url === '/plano.pdf') {
       res.writeHead(200, {
         'Content-Type': 'application/pdf',
         'Content-Length': samplePdf.length,
       });
       res.end(samplePdf);
+      return;
+    }
+
+    if (req.url === '/plano-lento.pdf') {
+      slowPdfRequests += 1;
+      setTimeout(() => {
+        res.writeHead(200, {
+          'Content-Type': 'application/pdf',
+          'Content-Length': samplePdf.length,
+        });
+        res.end(samplePdf);
+      }, 350);
       return;
     }
 
@@ -109,10 +126,12 @@ function createPortalServer() {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(mainHtml);
   });
+
+  return { server, getSlowPdfRequests: () => slowPdfRequests };
 }
 
 test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e modal SweetAlert2', async () => {
-  const server = createPortalServer();
+  const { server, getSlowPdfRequests } = createPortalServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -138,6 +157,18 @@ test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e mo
     assert.equal(directRes.status, 'downloaded');
     assert.equal(isExistingValidPdf(directPath), true);
     assert.equal(context.pages().length, 1);
+
+    const slowPath = path.join(tmpDir, 'lento', 'lento.pdf');
+    const slowRes = await captureRowPdf({
+      page,
+      context,
+      triggerClick: () => page.click('#btn-slow-pdf'),
+      destPath: slowPath,
+      renderHtmlToPdf: renderer.renderHtmlToPdf,
+    });
+    assert.equal(slowRes.status, 'downloaded');
+    assert.ok(getSlowPdfRequests() >= 1);
+    assert.equal(isExistingValidPdf(slowPath), true);
 
     const downloadPath = path.join(tmpDir, 'download', 'download.pdf');
     const downloadRes = await captureRowPdf({
@@ -204,6 +235,20 @@ test('captureRowPdf captura PDF direto, download, embed, HTML de impressão e mo
       /HTTP 500/,
     );
     assert.equal(fs.existsSync(errPath), false);
+
+    const noopPath = path.join(tmpDir, 'noop', 'noop.pdf');
+    await assert.rejects(
+      () =>
+        captureRowPdf({
+          page,
+          context,
+          triggerClick: () => page.click('#btn-noop'),
+          destPath: noopPath,
+          renderHtmlToPdf: renderer.renderHtmlToPdf,
+          timeoutMs: 300,
+        }),
+      /Tempo esgotado/,
+    );
   } finally {
     await renderer.close();
     await browser.close();
