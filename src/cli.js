@@ -1,18 +1,29 @@
 import path from 'node:path';
+import {
+  BROWSER_CATALOG,
+  detectInstalledBrowsers,
+  promptBrowserSelection,
+} from './core/browser.js';
 import { openUnipSession, resolveDesktopOutputDir } from './core/session.js';
 import { createHtmlPdfRenderer } from './modules/planos-ensino/pdf-capturer.js';
 import { runPlanosEnsino } from './modules/planos-ensino/runner.js';
+
+const SUPPORTED_BROWSER_IDS = new Set([
+  ...BROWSER_CATALOG.map((b) => b.id),
+  'edge',
+]);
 
 function printHelp() {
   console.log(`Uso: node src/cli.js [comando] [opções]
 
 Comandos:
-  planos-ensino          Baixa todos os Planos de Ensino disponíveis (padrão)
-  estudos-disciplinares  Reservado para módulo futuro da Fase 2
+  planos-ensino                Baixa todos os Planos de Ensino disponíveis (padrão)
+  estudos-disciplinares        Reservado para módulo futuro da Fase 2
 
 Opções:
   --out <caminho>              Define pasta de saída personalizada
-  --browser <brave|chrome|edge> Escolhe o navegador (padrão: Brave, Chrome ou Edge)
+  --browser <navegador>        Escolhe o navegador (brave, chrome, edge, vivaldi, opera, opera-gx, chromium)
+  --list-browsers              Lista os navegadores compatíveis instalados nesta máquina
   --headless                   Executa o navegador em modo invisível
   --help, -h                   Exibe esta ajuda`);
 }
@@ -21,6 +32,7 @@ function parseArgs(argv) {
   let command = 'planos-ensino';
   let outputDir = '';
   let browser = '';
+  let listBrowsers = false;
   let headless = false;
   let help = false;
 
@@ -30,6 +42,8 @@ function parseArgs(argv) {
       help = true;
     } else if (arg === '--headless') {
       headless = true;
+    } else if (arg === '--list-browsers') {
+      listBrowsers = true;
     } else if (arg === '--out') {
       const next = argv[i + 1];
       if (!next || next.startsWith('--')) {
@@ -39,10 +53,12 @@ function parseArgs(argv) {
       i += 1;
     } else if (arg === '--browser') {
       const next = argv[i + 1];
-      if (!next || !['brave', 'chrome', 'edge', 'msedge'].includes(next.toLowerCase())) {
-        throw new Error('Informe um navegador válido após --browser: brave, chrome ou edge.');
+      if (!next || !SUPPORTED_BROWSER_IDS.has(next.toLowerCase())) {
+        throw new Error(
+          'Informe um navegador válido após --browser: brave, chrome, edge, vivaldi, opera, opera-gx ou chromium.',
+        );
       }
-      browser = next.toLowerCase();
+      browser = next.toLowerCase() === 'edge' ? 'msedge' : next.toLowerCase();
       i += 1;
     } else if (!arg.startsWith('-')) {
       command = arg;
@@ -51,14 +67,56 @@ function parseArgs(argv) {
     }
   }
 
-  return { command, outputDir, browser, headless, help };
+  return { command, outputDir, browser, listBrowsers, headless, help };
+}
+
+async function resolveSelectedBrowser(requestedBrowser) {
+  const installed = detectInstalledBrowsers();
+
+  if (requestedBrowser) {
+    const match = installed.find((b) => b.id === requestedBrowser);
+    if (match) {
+      return match;
+    }
+    if (requestedBrowser === 'chrome' || requestedBrowser === 'msedge') {
+      return {
+        id: requestedBrowser,
+        label: requestedBrowser === 'chrome' ? 'Google Chrome' : 'Microsoft Edge',
+      };
+    }
+    const available = installed.map((b) => b.id).join(', ') || 'nenhum';
+    throw new Error(`Navegador "${requestedBrowser}" não encontrado nesta máquina. Instalados: ${available}.`);
+  }
+
+  if (installed.length === 0) {
+    return { id: 'chrome', label: 'Google Chrome' };
+  }
+
+  if (process.stdin.isTTY && installed.length > 1) {
+    return promptBrowserSelection(installed);
+  }
+
+  return installed[0];
 }
 
 async function main() {
-  const { command, outputDir, browser, headless, help } = parseArgs(process.argv.slice(2));
+  const { command, outputDir, browser, listBrowsers, headless, help } = parseArgs(process.argv.slice(2));
 
   if (help) {
     printHelp();
+    return;
+  }
+
+  if (listBrowsers) {
+    const installed = detectInstalledBrowsers();
+    if (installed.length === 0) {
+      console.log('Nenhum navegador compatível encontrado nesta máquina.');
+      return;
+    }
+    console.log('Navegadores compatíveis instalados nesta máquina:');
+    installed.forEach((item, index) => {
+      console.log(`  ${index + 1}. ${item.label} (${item.id}) — ${item.executablePath}`);
+    });
     return;
   }
 
@@ -73,20 +131,21 @@ async function main() {
     return;
   }
 
+  const chosenBrowser = await resolveSelectedBrowser(browser);
   const finalOutputDir = outputDir || resolveDesktopOutputDir();
-  const userDataDir = path.resolve(process.cwd(), '.auth-profile');
+  const userDataDir = path.resolve(process.cwd(), '.auth-profile', chosenBrowser.id);
 
   console.log('Iniciando coleta de Planos de Ensino da UNIP...');
   console.log(`Pasta de destino: ${finalOutputDir}`);
 
-  const renderer = createHtmlPdfRenderer({ browser });
+  const renderer = createHtmlPdfRenderer({ browser: chosenBrowser.id });
   let session;
 
   try {
     session = await openUnipSession({
       userDataDir,
       headless,
-      browser,
+      browser: chosenBrowser.id,
       logger: console,
     });
 

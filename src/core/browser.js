@@ -1,33 +1,119 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 import { chromium } from 'playwright-core';
 
-/**
- * Localiza o executável do Brave Browser nos diretórios padrão do Windows.
- */
-export function findBraveExecutable({ env = process.env, existsFn = fs.existsSync } = {}) {
+export const BROWSER_CATALOG = [
+  {
+    id: 'brave',
+    label: 'Brave',
+    channel: null,
+    relativePaths: [['BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe']],
+  },
+  {
+    id: 'chrome',
+    label: 'Google Chrome',
+    channel: 'chrome',
+    relativePaths: [['Google', 'Chrome', 'Application', 'chrome.exe']],
+  },
+  {
+    id: 'msedge',
+    label: 'Microsoft Edge',
+    channel: 'msedge',
+    relativePaths: [['Microsoft', 'Edge', 'Application', 'msedge.exe']],
+  },
+  {
+    id: 'vivaldi',
+    label: 'Vivaldi',
+    channel: null,
+    relativePaths: [['Vivaldi', 'Application', 'vivaldi.exe']],
+  },
+  {
+    id: 'opera',
+    label: 'Opera',
+    channel: null,
+    relativePaths: [
+      ['Programs', 'Opera', 'opera.exe'],
+      ['Opera', 'opera.exe'],
+    ],
+  },
+  {
+    id: 'opera-gx',
+    label: 'Opera GX',
+    channel: null,
+    relativePaths: [
+      ['Programs', 'Opera GX', 'opera.exe'],
+      ['Opera GX', 'opera.exe'],
+    ],
+  },
+  {
+    id: 'chromium',
+    label: 'Chromium',
+    channel: null,
+    relativePaths: [['Chromium', 'Application', 'chrome.exe']],
+  },
+];
+
+function findExecutableForEntry(entry, { env = process.env, existsFn = fs.existsSync } = {}) {
   const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean);
   for (const root of roots) {
-    const candidate = path.join(root, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe');
-    if (existsFn(candidate)) {
-      return candidate;
+    for (const segments of entry.relativePaths) {
+      const candidate = path.join(root, ...segments);
+      if (existsFn(candidate)) {
+        return candidate;
+      }
     }
   }
   return null;
 }
 
 /**
+ * Localiza o executável do Brave Browser nos diretórios padrão do Windows.
+ */
+export function findBraveExecutable({ env = process.env, existsFn = fs.existsSync } = {}) {
+  return findExecutableForEntry(BROWSER_CATALOG[0], { env, existsFn });
+}
+
+/**
+ * Detecta todos os navegadores Chromium instalados na máquina.
+ */
+export function detectInstalledBrowsers({ env = process.env, existsFn = fs.existsSync } = {}) {
+  const installed = [];
+  for (const entry of BROWSER_CATALOG) {
+    const executablePath = findExecutableForEntry(entry, { env, existsFn });
+    if (executablePath) {
+      installed.push({
+        id: entry.id,
+        label: entry.label,
+        executablePath,
+        launchOptions: entry.channel ? { channel: entry.channel } : { executablePath },
+      });
+    }
+  }
+  return installed;
+}
+
+/**
  * Resolve a lista ordenada de navegadores compatíveis (priorizando Brave quando instalado).
  */
 export function resolveBrowserCandidates({ preferredBrowser, env = process.env, existsFn = fs.existsSync } = {}) {
-  const bravePath = findBraveExecutable({ env, existsFn });
+  const installed = detectInstalledBrowsers({ env, existsFn });
+  const byId = new Map(installed.map((item) => [item.id, item]));
   const pool = [];
 
-  if (bravePath) {
-    pool.push({ id: 'brave', label: 'Brave', launchOptions: { executablePath: bravePath } });
+  const brave = byId.get('brave');
+  if (brave) {
+    pool.push({ id: 'brave', label: brave.label, launchOptions: { executablePath: brave.executablePath } });
   }
+
   pool.push({ id: 'chrome', label: 'Google Chrome', launchOptions: { channel: 'chrome' } });
   pool.push({ id: 'msedge', label: 'Microsoft Edge', launchOptions: { channel: 'msedge' } });
+
+  for (const item of installed) {
+    if (!['brave', 'chrome', 'msedge'].includes(item.id)) {
+      pool.push({ id: item.id, label: item.label, launchOptions: item.launchOptions });
+    }
+  }
 
   const normalized = String(preferredBrowser || '').trim().toLowerCase();
   const targetId = normalized === 'edge' ? 'msedge' : normalized;
@@ -41,6 +127,65 @@ export function resolveBrowserCandidates({ preferredBrowser, env = process.env, 
   }
 
   return pool.map(({ label, launchOptions }) => ({ label, launchOptions }));
+}
+
+/**
+ * Exibe menu interativo em pt-BR para o usuário escolher qual navegador instalado usar.
+ */
+export async function promptBrowserSelection(installedBrowsers, { askFn, logger = console } = {}) {
+  if (!installedBrowsers || installedBrowsers.length === 0) {
+    throw new Error('Nenhum navegador compatível encontrado instalado nesta máquina.');
+  }
+  if (installedBrowsers.length === 1) {
+    return installedBrowsers[0];
+  }
+
+  let rl = null;
+  const ask =
+    askFn ||
+    (async (question) => {
+      if (!rl) {
+        rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      }
+      return rl.question(question);
+    });
+
+  logger.log('Navegadores instalados detectados:');
+  installedBrowsers.forEach((browser, index) => {
+    logger.log(`  ${index + 1}. ${browser.label}`);
+  });
+
+  try {
+    while (true) {
+      const raw = await ask('Escolha o número do navegador [1]: ');
+      const answer = String(raw ?? '').trim();
+
+      if (!answer) {
+        return installedBrowsers[0];
+      }
+
+      if (/^\d+$/.test(answer)) {
+        const index = Number(answer) - 1;
+        if (index >= 0 && index < installedBrowsers.length) {
+          return installedBrowsers[index];
+        }
+      }
+
+      const normalized = answer.toLowerCase() === 'edge' ? 'msedge' : answer.toLowerCase();
+      const byName = installedBrowsers.find(
+        (b) => b.id.toLowerCase() === normalized || b.label.toLowerCase() === answer.toLowerCase(),
+      );
+      if (byName) {
+        return byName;
+      }
+
+      logger.log(`Opção inválida. Digite um número de 1 a ${installedBrowsers.length}.`);
+    }
+  } finally {
+    if (rl) {
+      rl.close();
+    }
+  }
 }
 
 /**
@@ -67,7 +212,7 @@ export async function launchHeadlessBrowser(options = {}) {
 }
 
 /**
- * Inicializa contexto persistente usando Brave (prioritário), Chrome ou Edge.
+ * Inicializa contexto persistente usando o navegador escolhido (ou ordem prioritária).
  */
 export async function launchPersistentBrowser(
   userDataDir,

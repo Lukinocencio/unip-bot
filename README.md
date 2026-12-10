@@ -43,7 +43,7 @@ unip-bot/
 
 - **Sistema operacional:** Windows (descoberta automática da Área de Trabalho, inclusive quando mapeada no OneDrive).
 - **Node.js:** versão `24.0.0` ou superior.
-- **Navegador instalado:** Brave Browser (prioritário quando detectado), Google Chrome ou Microsoft Edge. O projeto utiliza `playwright-core` reaproveitando o navegador já instalado no sistema, sem necessidade de baixar binários adicionais.
+- **Navegador instalado:** Qualquer navegador baseado em Chromium instalado na máquina — **Brave**, **Google Chrome**, **Microsoft Edge**, **Vivaldi**, **Opera**, **Opera GX** ou **Chromium**. Ao executar o bot no terminal, você pode escolher interativamente qual navegador deseja usar (ou informar diretamente via `--browser`). O projeto utiliza `playwright-core` reaproveitando o navegador já instalado no sistema, sem baixar binários extras.
 
 ---
 
@@ -86,19 +86,29 @@ node src/cli.js --help
 | `planos-ensino` | Executa o download de todos os Planos de Ensino disponíveis (comando padrão). |
 | `estudos-disciplinares` | Comando reservado para o módulo futuro da Fase 2. |
 | `--out <caminho>` | Define uma pasta de destino personalizada em vez da Área de Trabalho. |
-| `--browser <brave\|chrome\|edge>` | Escolhe explicitamente o navegador (por padrão, prioriza Brave, depois Chrome e Edge). |
+| `--browser <navegador>` | Escolhe diretamente o navegador (`brave`, `chrome`, `edge`, `vivaldi`, `opera`, `opera-gx` ou `chromium`). |
+| `--list-browsers` | Lista todos os navegadores compatíveis encontrados instalados na máquina. |
 | `--headless` | Executa o navegador em segundo plano (sem janela visível), útil quando a sessão já está autenticada. |
 | `--help`, `-h` | Exibe as instruções de uso no terminal. |
 
-**Exemplo com pasta personalizada:**
+**Exemplos de uso:**
 
 ```powershell
+# Listar os navegadores instalados detectados na máquina
+node src/cli.js --list-browsers
+
+# Executar escolhendo diretamente o Brave ou o Vivaldi
+node src/cli.js planos-ensino --browser brave
+node src/cli.js planos-ensino --browser vivaldi
+
+# Executar salvando em uma pasta personalizada
 node src/cli.js planos-ensino --out "C:\Estudos\UNIP"
 ```
 
 ### Passo a passo na primeira execução
 
-1. Ao iniciar o comando, o bot abrirá uma janela do Brave Browser (ou Chrome/Edge, caso o Brave não esteja instalado) apontando para a página de Conteúdo Programático da UNIP (`https://sec2.unip.br/NovaSecretaria/ConteudoProgramatico/ConteudoProgramatico`).
+1. Ao rodar `npm.cmd start` em um terminal interativo sem a flag `--browser`, o bot detecta automaticamente os navegadores instalados e exibe um menu numerado para você escolher qual deseja abrir (por exemplo: `1. Brave`, `2. Google Chrome`, `3. Microsoft Edge`, `4. Vivaldi`). Cada navegador mantém seu próprio perfil isolado em `.auth-profile/<navegador>/`.
+2. Após a escolha, o navegador abrirá na página de Conteúdo Programático da UNIP (`https://sec2.unip.br/NovaSecretaria/ConteudoProgramatico/ConteudoProgramatico`).
 2. Caso você ainda não esteja autenticado, realize o login normalmente na janela aberta e, se necessário, navegue até a tela de **Conteúdo Programático**.
 3. Assim que a tabela com as colunas **Código** e **Disciplina** ficar visível e carregada, o bot assumirá o controle automaticamente, percorrendo todas as páginas e exibindo o progresso no terminal (`[BAIXADO]`, `[JÁ EXISTE]`, `[INDISPONÍVEL]` ou `[FALHA]`).
 4. Ao final, será exibido um resumo completo com os totais processados e a pasta onde os arquivos foram salvos.
