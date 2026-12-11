@@ -134,10 +134,12 @@ export async function extractModuleAttachments(page) {
   rawLinks.forEach((link, idx) => {
     const { href, text, title, hasDownloadAttr, onclick, imgSrc } = link;
     if (!href || href === '#' || href.toLowerCase().startsWith('javascript:')) return;
-    if (/\/(login|disciplina|conteudo\/detalhes|exercicio\/lista)\b/i.test(href)) return;
+    const isFileExt = FILE_EXTENSIONS_REGEX.test(href);
+    if (!isFileExt && /\/(login|disciplina\/(?:lista|detalhes)|conteudo\/detalhes|exercicio\/lista)\b/i.test(href)) {
+      return;
+    }
     if (/print|imprim/i.test(`${text} ${title} ${onclick}`)) return;
 
-    const isFileExt = FILE_EXTENSIONS_REGEX.test(href);
     const isDownloadRoute = /\/(arquivo|arquivos|anexo|anexos|download|material|midia|upload)\b/i.test(href);
     const hasFileIcon = /(word|doc|pdf|excel|xls|ppt|img|txt|zip|arquivo|anexo|download)/i.test(imgSrc);
 

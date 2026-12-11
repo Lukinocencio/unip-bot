@@ -6,6 +6,7 @@ import {
   extractModuleAttachments,
 } from './reader.js';
 import {
+  assertAuthenticatedHtmlResponse,
   captureModuleContentPdf,
   captureModuleAttachment,
   captureModuleExercisesPdf,
@@ -83,8 +84,9 @@ export async function runDisciplinaOnline({
       } else {
         try {
           await withRetry(async () => {
-            await page.goto(mod.contentUrl, { waitUntil: 'domcontentloaded' });
+            const response = await page.goto(mod.contentUrl, { waitUntil: 'domcontentloaded' });
             await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+            await assertAuthenticatedHtmlResponse(page, response, 'conteúdo do módulo');
             await captureModuleContentPdf({
               page,
               context,

@@ -151,3 +151,60 @@ test('openUnipSession e ensurePortalPage realizam transição SSO automática en
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('ensurePortalPage não dispara postSsoUrl prematuramente quando outra origem intermediária está aberta', async () => {
+  const avaServer = http.createServer((req, res) => {
+    if (req.url === '/ava-tab25') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body><div id="ava-cursos">ok</div></body></html>');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const authIntermediaryServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><html><body><div>Etapa 2FA sem input password</div></body></html>');
+  });
+
+  await new Promise((resolve) => avaServer.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => authIntermediaryServer.listen(0, '127.0.0.1', resolve));
+
+  const { port: avaPort } = avaServer.address();
+  const { port: authPort } = authIntermediaryServer.address();
+  const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-session-origin-'));
+
+  const session = await openUnipSession({
+    userDataDir: tmpProfile,
+    targetUrl: `http://127.0.0.1:${avaPort}/ava-tab25`,
+    headless: true,
+    timeoutMs: 5000,
+    logger: { log: () => {}, warn: () => {}, error: () => {} },
+    isPageReady: async (p) => p.evaluate(() => Boolean(document.querySelector('#ava-cursos'))).catch(() => false),
+  });
+
+  try {
+    // Abre uma página em outra origem (localhost vs 127.0.0.1) simulando etapa intermediária de auth
+    const authPage = await session.context.newPage();
+    await authPage.goto(`http://localhost:${authPort}/auth-step`, { waitUntil: 'domcontentloaded' });
+    // Fecha a aba já pronta para testar ensurePortalPage apenas com a aba de outra origem
+    await session.page.close();
+
+    await assert.rejects(
+      ensurePortalPage(session.context, {
+        targetUrl: `http://localhost:${authPort}/auth-step`,
+        postSsoUrl: `http://127.0.0.1:${avaPort}/ava-tab25`,
+        portalLabel: 'AVA',
+        timeoutMs: 800,
+        logger: { log: () => {}, warn: () => {}, error: () => {} },
+        isPageReady: async (p) => p.evaluate(() => Boolean(document.querySelector('#ava-cursos'))).catch(() => false),
+      }),
+      /Tempo esgotado/i,
+    );
+  } finally {
+    await session.close();
+    await new Promise((resolve) => avaServer.close(resolve));
+    await new Promise((resolve) => authIntermediaryServer.close(resolve));
+  }
+});

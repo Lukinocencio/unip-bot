@@ -196,16 +196,31 @@ export async function ensurePortalPage(
     if (postSsoUrl && !postSsoAttempted) {
       const readyNow = await findReadyPortalPage(context, isPageReady);
       if (!readyNow) {
-        const current = context.pages().find((p) => !p.isClosed());
-        const currentUrl = current ? current.url() : '';
-        if (current && currentUrl !== targetUrl && !currentUrl.includes('/login')) {
-          const isCentral = await isAuthenticatedCentralPage(current);
-          const hasPw = await current
+        let targetOrigin = '';
+        try {
+          targetOrigin = new URL(postSsoUrl).origin;
+        } catch {
+          targetOrigin = '';
+        }
+
+        for (const p of context.pages()) {
+          if (p.isClosed()) continue;
+          const pUrl = p.url();
+          let pOrigin = '';
+          try {
+            pOrigin = new URL(pUrl).origin;
+          } catch {
+            continue;
+          }
+          if (targetOrigin && pOrigin !== targetOrigin) continue;
+          if (/\/login\b/i.test(pUrl)) continue;
+          const hasPw = await p
             .evaluate(() => Boolean(document.querySelector('input[type="password"]')))
             .catch(() => false);
-          if (!isCentral && !hasPw) {
+          if (!hasPw) {
             postSsoAttempted = true;
-            await current.goto(postSsoUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
+            await p.goto(postSsoUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
+            break;
           }
         }
       }

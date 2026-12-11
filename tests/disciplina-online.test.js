@@ -88,6 +88,7 @@ function createOnlineServer() {
         <h4>Módulo 0 - Apresentação</h4>
         <a href="#" onclick="window.print(); return false;" title="Imprimir"><i class="fa fa-print"></i></a>
         <p>Texto de apresentação</p>
+        <a href="/arquivos/planos/disciplina.pdf">Guia da Disciplina</a>
         <a href="/arquivos/plano_estudo.docx">Plano de Estudo (Word)</a>
         <a href="/arquivos/diagrama.jpg">Diagrama</a>
         <a href="/arquivos/leia_me.txt">Notas TXT</a>
@@ -132,6 +133,11 @@ function createOnlineServer() {
     if (req.url === '/exercicio/imprimir/91582') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end('<!doctype html><html><body onload="window.print()"><h1>Exercícios Módulo I</h1><p>Questão 1...</p></body></html>');
+      return;
+    }
+    if (req.url === '/arquivos/planos/disciplina.pdf') {
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': samplePdf.length });
+      res.end(samplePdf);
       return;
     }
     if (req.url === '/arquivos/plano_estudo.docx') {
@@ -200,11 +206,11 @@ test('runDisciplinaOnline baixa conteúdos, anexos multi-formato e exercícios c
     });
 
     // 2 disciplinas:
-    // 6300 -> Mod 0 (CONTEUDO.pdf + 3 anexos = 4) + Mod I (CONTEUDO.pdf + 1 anexo + EXERCICIOS.pdf = 3) = 7
+    // 6300 -> Mod 0 (CONTEUDO.pdf + 4 anexos = 5) + Mod I (CONTEUDO.pdf + 1 anexo + EXERCICIOS.pdf = 3) = 8
     // 6322 (ED) -> Mod 0 (CONTEUDO.pdf = 1)
     assert.deepEqual(summary1, {
-      total: 8,
-      downloaded: 8,
+      total: 9,
+      downloaded: 9,
       skippedExisting: 0,
       unavailable: 0,
       failed: 0,
@@ -216,6 +222,7 @@ test('runDisciplinaOnline baixa conteúdos, anexos multi-formato e exercícios c
     const edDir = path.join(outputDir, 'QUALIDADE_DE_SOFTWARE_J984', '01_MÓDULO_0_CONCEITOS');
 
     assert.equal(isExistingValidPdf(path.join(mod0Dir, 'CONTEUDO.pdf')), true);
+    assert.equal(isExistingValidPdf(path.join(mod0Dir, 'DISCIPLINA.pdf')), true);
     assert.equal(isExistingValidFile(path.join(mod0Dir, 'PLANO_ESTUDO.docx')), true);
     assert.equal(isExistingValidFile(path.join(mod0Dir, 'DIAGRAMA.jpg')), true);
     assert.equal(isExistingValidFile(path.join(mod0Dir, 'LEIA_ME.txt')), true);
@@ -242,9 +249,9 @@ test('runDisciplinaOnline baixa conteúdos, anexos multi-formato e exercícios c
     });
 
     assert.deepEqual(summary2, {
-      total: 8,
+      total: 9,
       downloaded: 0,
-      skippedExisting: 8,
+      skippedExisting: 9,
       unavailable: 0,
       failed: 0,
     });
@@ -254,5 +261,75 @@ test('runDisciplinaOnline baixa conteúdos, anexos multi-formato e exercícios c
     await renderer.close();
     await browser.close();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('runDisciplinaOnline falha em HTTP 500 de conteúdo/exercício e não grava HTML em anexo .docx', async () => {
+  const errServer = http.createServer((req, res) => {
+    if (req.url === '/disciplina/lista') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<div id="caixa-online"><a href="/disciplina/detalhes/1">53A1 - TESTE</a></div>');
+      return;
+    }
+    if (req.url === '/disciplina/detalhes/1') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<div id="topo-mig-caminho"><u>53A1 - TESTE</u></div><ul id="lista-conteudos"><li><a class="titulo" href="/conteudo/detalhes/10">Módulo 0</a></li><li><a class="titulo" href="/conteudo/detalhes/11">Módulo 1</a></li></ul>');
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/10') {
+      res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><body>Erro interno 500</body></html>');
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/11') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><body><h4>Módulo 1</h4><a href="/arquivos/login-fake.docx">Doc</a></body></html>');
+      return;
+    }
+    if (req.url === '/arquivos/login-fake.docx') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body>Login expirado</body></html>');
+      return;
+    }
+    if (req.url === '/exercicio/lista/10' || req.url === '/exercicio/lista/11') {
+      res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<html><body>Erro 500 exercício</body></html>');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => errServer.listen(0, '127.0.0.1', resolve));
+  const { port } = errServer.address();
+  const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-online-err-'));
+  const browser = await launchBrowser();
+  const renderer = createHtmlPdfRenderer();
+
+  try {
+    const context = await browser.newContext({ acceptDownloads: true });
+    await installPrintBlocker(context);
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${port}/disciplina/lista`);
+
+    const summary = await runDisciplinaOnline({
+      page,
+      context,
+      outputDir,
+      renderHtmlToPdf: renderer.renderHtmlToPdf,
+      logger: { log: () => {}, warn: () => {}, error: () => {} },
+      delayMs: 0,
+    });
+
+    // Mod 0: CONTEUDO.pdf (falha 500) + EXERCICIOS.pdf (falha 500)
+    // Mod 1: CONTEUDO.pdf (ok) + login-fake.docx (falha HTML) + EXERCICIOS.pdf (falha 500)
+    assert.equal(summary.downloaded, 1);
+    assert.equal(summary.failed, 4);
+    assert.equal(fs.existsSync(path.join(outputDir, 'TESTE_53A1', '01_MÓDULO_0', 'CONTEUDO.pdf')), false);
+    assert.equal(fs.existsSync(path.join(outputDir, 'TESTE_53A1', '02_MÓDULO_1', 'LOGIN_FAKE.docx')), false);
+  } finally {
+    await renderer.close();
+    await browser.close();
+    await new Promise((resolve) => errServer.close(resolve));
   }
 });

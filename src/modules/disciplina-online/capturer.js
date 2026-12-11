@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import {
   writeFileAtomically,
   downloadAuthenticatedUrl,
@@ -8,6 +9,24 @@ import {
   sanitizeFileName,
 } from '../../naming.js';
 import { detectExerciseState } from './reader.js';
+
+export async function assertAuthenticatedHtmlResponse(page, response, contextLabel = 'página') {
+  if (response && response.status() >= 400) {
+    throw new Error(`Erro HTTP ${response.status()} ao carregar ${contextLabel}.`);
+  }
+  const hasLoginForm = await page
+    .evaluate(() =>
+      Array.from(document.querySelectorAll('input[type="password"]')).some((el) => {
+        const s = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      }),
+    )
+    .catch(() => false);
+  if (hasLoginForm) {
+    throw new Error(`Sessão expirada (tela de login) ao carregar ${contextLabel}.`);
+  }
+}
 
 async function renderPageHtmlToPdf({ page, context, destPath, renderHtmlToPdf }) {
   const html = await page.content();
@@ -20,11 +39,14 @@ async function tryCapturePopupOrDownload({ page, context, triggerFn, destPath, r
   let openedPopup = null;
   let capturedDownload = null;
 
-  const onPage = (p) => {
-    if (!openedPopup) openedPopup = p;
-  };
   const onDownload = (d) => {
     if (!capturedDownload) capturedDownload = d;
+  };
+  const onPage = (p) => {
+    if (!openedPopup) {
+      openedPopup = p;
+      p.on('download', onDownload);
+    }
   };
 
   context.on('page', onPage);
@@ -48,11 +70,15 @@ async function tryCapturePopupOrDownload({ page, context, triggerFn, destPath, r
     if (openedPopup) {
       await openedPopup.waitForLoadState('domcontentloaded', { timeout: 8000 }).catch(() => {});
       await openedPopup.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+      await assertAuthenticatedHtmlResponse(openedPopup, null, 'janela de impressão');
       const popupUrl = openedPopup.url();
 
       if (popupUrl && popupUrl.startsWith('http')) {
         const res = await context.request.get(popupUrl).catch(() => null);
-        if (res && res.ok()) {
+        if (res) {
+          if (res.status() >= 400) {
+            throw new Error(`Erro HTTP ${res.status()} ao carregar janela de impressão.`);
+          }
           const buf = await res.body().catch(() => null);
           if (isValidPdfBuffer(buf)) {
             writeFileAtomically(destPath, buf, { requirePdf: true });
@@ -69,8 +95,11 @@ async function tryCapturePopupOrDownload({ page, context, triggerFn, destPath, r
   } finally {
     context.off('page', onPage);
     page.off('download', onDownload);
-    if (openedPopup && !openedPopup.isClosed()) {
-      await openedPopup.close().catch(() => {});
+    if (openedPopup) {
+      openedPopup.off('download', onDownload);
+      if (!openedPopup.isClosed()) {
+        await openedPopup.close().catch(() => {});
+      }
     }
   }
 }
@@ -124,8 +153,8 @@ export async function captureModuleAttachment({ page, context, attachment, modul
   try {
     downloaded = await downloadAuthenticatedUrl(context, attachment.url, { userAgent, allowHtml: false });
   } catch (err) {
-    // Só tenta clique como fallback quando não é erro transitório HTTP 5xx/timeout (deixa o retry do runner tratar)
-    if (/Erro HTTP 5\d\d|Tempo esgotado/i.test(err.message)) {
+    // Só tenta clique como fallback quando não é erro HTTP 4xx/5xx, HTML ou timeout
+    if (/Erro HTTP [45]\d\d|Tempo esgotado|página HTML/i.test(err.message)) {
       throw err;
     }
     let dlEvent = null;
@@ -143,11 +172,22 @@ export async function captureModuleAttachment({ page, context, attachment, modul
         }
       }
       if (!dlEvent) throw err;
+      let buffer;
       const stream = await dlEvent.createReadStream();
-      const chunks = [];
-      for await (const c of stream) chunks.push(c);
+      if (stream) {
+        const chunks = [];
+        for await (const c of stream) chunks.push(c);
+        buffer = Buffer.concat(chunks);
+      } else {
+        const tempFile = await dlEvent.path();
+        buffer = fs.readFileSync(tempFile);
+      }
+      const head = buffer.subarray(0, 256).toString('utf8').trimStart().toLowerCase();
+      if (head.startsWith('<!doctype html') || head.startsWith('<html')) {
+        throw new Error('O servidor retornou HTML em vez do anexo esperado.');
+      }
       downloaded = {
-        buffer: Buffer.concat(chunks),
+        buffer,
         suggestedFileName: dlEvent.suggestedFilename() || attachment.label || 'anexo',
       };
     } finally {
@@ -175,8 +215,9 @@ export async function captureModuleExercisesPdf({ page, context, exerciseUrl, de
     return { status: 'no_exercises' };
   }
 
-  await page.goto(exerciseUrl, { waitUntil: 'domcontentloaded' });
+  const response = await page.goto(exerciseUrl, { waitUntil: 'domcontentloaded' });
   await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+  await assertAuthenticatedHtmlResponse(page, response, 'exercícios do módulo');
 
   const state = await detectExerciseState(page);
   if (!state.available) {
