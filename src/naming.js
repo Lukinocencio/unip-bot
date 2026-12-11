@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const WINDOWS_RESERVED_NAMES = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/;
+const DANGEROUS_EXTENSIONS = new Set(['.exe', '.bat', '.cmd', '.ps1', '.vbs', '.msi', '.scr', '.com']);
 const PDF_HEADER = Buffer.from('%PDF-');
 
 /**
@@ -102,5 +103,110 @@ export function resolveRowTarget(row, baseOutputDir, seenKeys, existsCheck = isE
     folderPath,
     pdfPath,
     alreadyExists,
+  };
+}
+
+/**
+ * Extrai código e nome da disciplina a partir de cabeçalhos do AVA ou Disciplina On-line.
+ */
+export function parseDisciplineHeader(rawText) {
+  let cleaned = String(rawText ?? '')
+    .replace(/^\s*você\s+está\s+em\s*:\s*/i, '')
+    .replace(/\s*[-–—]?\s*on-line\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const avaMatch = cleaned.match(/^([A-Z0-9]{3,8})(?:_[A-Z0-9_]+)?\s*:\s*(.+)$/i);
+  if (avaMatch) {
+    const codigo = sanitizeSegment(avaMatch[1]);
+    const disciplina = sanitizeSegment(avaMatch[2]);
+    const key = buildDisciplineKey(disciplina || 'DISCIPLINA', codigo);
+    return { codigo, disciplina, key };
+  }
+
+  const onlineMatch = cleaned.match(/^([A-Z0-9]{3,8})\s*[-–—]\s*(.+)$/i);
+  if (onlineMatch) {
+    const codigo = sanitizeSegment(onlineMatch[1]);
+    const disciplina = sanitizeSegment(onlineMatch[2]);
+    const key = buildDisciplineKey(disciplina || 'DISCIPLINA', codigo);
+    return { codigo, disciplina, key };
+  }
+
+  const fallback = sanitizeSegment(cleaned) || 'DISCIPLINA';
+  return { codigo: '', disciplina: fallback, key: fallback };
+}
+
+/**
+ * Sanitiza um nome de arquivo preservando extensão segura em minúsculas e bloqueando path traversal.
+ */
+export function sanitizeFileName(rawName, fallbackExt = '') {
+  let text = String(rawName ?? '')
+    .split(/[?#]/)[0]
+    .replace(/\\/g, '/');
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    // Mantém texto original se percentual estiver malformado
+  }
+
+  const base = path.posix.basename(text).trim();
+  const extMatch = base.match(/^(.*?)(\.[a-zA-Z0-9]{1,8})$/);
+
+  let rawStem = base;
+  let ext = '';
+  if (extMatch) {
+    rawStem = extMatch[1];
+    ext = extMatch[2].toLowerCase();
+  } else if (fallbackExt) {
+    const normExt = String(fallbackExt).trim().toLowerCase();
+    ext = normExt.startsWith('.') ? normExt : `.${normExt}`;
+  }
+
+  if (DANGEROUS_EXTENSIONS.has(ext)) {
+    ext = '.bin';
+  }
+
+  const safeStem = sanitizeSegment(rawStem) || 'ARQUIVO';
+  return `${safeStem}${ext}`;
+}
+
+/**
+ * Valida se o arquivo em disco existe e é íntegro (%PDF- para PDF; tamanho > 0 para demais formatos).
+ */
+export function isExistingValidFile(filePath) {
+  if (String(filePath || '').toLowerCase().endsWith('.pdf')) {
+    return isExistingValidPdf(filePath);
+  }
+  try {
+    const stat = fs.statSync(filePath);
+    return stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve nome e caminho único dentro de uma pasta para evitar sobrescrita em colisões.
+ */
+export function resolveUniqueFilePath(dirPath, rawFileName, usedPathsSet = new Set(), fallbackExt = '') {
+  const safeName = sanitizeFileName(rawFileName, fallbackExt);
+  const parsed = path.posix.parse(safeName);
+  const stem = parsed.name;
+  const ext = parsed.ext;
+
+  let candidateName = safeName;
+  let candidatePath = path.join(dirPath, candidateName);
+  let counter = 2;
+  while (usedPathsSet.has(candidatePath.toLowerCase())) {
+    candidateName = `${stem}_${counter}${ext}`;
+    candidatePath = path.join(dirPath, candidateName);
+    counter += 1;
+  }
+
+  usedPathsSet.add(candidatePath.toLowerCase());
+  return {
+    fileName: candidateName,
+    filePath: candidatePath,
+    alreadyExists: isExistingValidFile(candidatePath),
   };
 }
