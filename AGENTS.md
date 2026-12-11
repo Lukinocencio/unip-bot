@@ -2,10 +2,13 @@
 
 ## Arquitetura e Escopo
 - Aplicação ESM em Node.js (`>=24.0.0`) com arquitetura modular:
-  - `src/core/session.js`: núcleo reutilizável de sessão autenticada persistente (`.auth-profile/`).
-  - `src/naming.js`: resolução determinística de nomes e validação de PDFs (`%PDF-`).
+  - `src/core/session.js`: núcleo reutilizável de sessão autenticada persistente (`.auth-profile/`) e transição SSO multi-portal.
+  - `src/core/downloader.js`: escrita atômica (`.part`), download HTTP autenticado multi-formato com cookies escopados por URL e renderizador HTML→PDF A4.
+  - `src/naming.js`: resolução determinística de nomes, parsers de cabeçalho e validação de arquivos (`%PDF-` / tamanho > 0).
   - `src/modules/planos-ensino/`: leitor de tabela (`table-reader.js`), capturador de PDF (`pdf-capturer.js`) e orquestrador (`runner.js`).
-  - `src/cli.js`: roteador de comandos CLI (suporte futuro a `estudos-disciplinares`).
+  - `src/modules/disciplina-online/`: leitor (`reader.js`), capturador de conteúdos/anexos/exercícios (`capturer.js`) e orquestrador (`runner.js`).
+  - `src/modules/ava/`: leitor de cursos/unidades Blackboard (`reader.js`) e orquestrador (`runner.js`).
+  - `src/cli.js`: roteador de comandos CLI (`planos-ensino`, `disciplina-online`, `ava`, `estudos-disciplinares`).
 
 ## Filosofia Ponytail (YAGNI)
 - Única dependência externa permitida: `playwright-core` (reaproveitando Brave Browser, Google Chrome ou Microsoft Edge locais).
