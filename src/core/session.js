@@ -4,11 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { launchPersistentBrowser } from './browser.js';
-import { installPrintBlocker } from '../modules/planos-ensino/pdf-capturer.js';
+import { installPrintBlocker } from './downloader.js';
 
 export const UNIP_LOGIN_URL = 'https://unip.br/aluno/central/';
 export const UNIP_CONTEUDO_URL =
   'https://sec2.unip.br/NovaSecretaria/ConteudoProgramatico/ConteudoProgramatico';
+export const UNIP_DISCIPLINA_ONLINE_SSO_URL = 'https://unip.br/aluno/central/sistemas/acesso/138';
+export const UNIP_ONLINE_LISTA_URL = 'https://online.unip.br/disciplina/lista';
+export const UNIP_AVA_SSO_URL = 'https://unip.br/aluno/central/sistemas/acesso/145';
+export const UNIP_AVA_COURSES_URL =
+  'https://ava.ead.unip.br/webapps/portal/execute/tabs/tabAction?tab_tab_group_id=_25_1';
 
 /**
  * Descobre a Área de Trabalho real do Windows (incluindo OneDrive) e anexa a pasta de destino.
@@ -73,13 +78,28 @@ async function isConteudoTableVisible(page) {
     .catch(() => false);
 }
 
-async function findReadyConteudoPage(context) {
+async function findReadyPortalPage(context, isPageReady) {
   for (const p of context.pages()) {
-    if (!p.isClosed() && (await isConteudoTableVisible(p))) {
+    if (!p.isClosed() && (await isPageReady(p).catch(() => false))) {
       return p;
     }
   }
   return null;
+}
+
+async function isAuthenticatedCentralPage(page) {
+  return page
+    .evaluate(() => {
+      if (document.readyState !== 'complete') return false;
+      const hasPassword = Array.from(document.querySelectorAll('input[type="password"]')).some((el) => {
+        const s = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      });
+      if (hasPassword) return false;
+      return Boolean(document.querySelector('a[href*="sistemas/acesso"]'));
+    })
+    .catch(() => false);
 }
 
 /**
@@ -90,12 +110,14 @@ export function copyToClipboard(text, execSyncFn = execSync) {
 }
 
 /**
- * Escuta o terminal para permitir que o usuário digite Copiar/copiar/c/C e copie o link de Conteúdo Programático.
+ * Escuta o terminal para permitir que o usuário digite Copiar/copiar/c/C e copie o link do portal.
  */
 export function startCopyLinkPrompt({
   input = process.stdin,
   output = process.stdout,
   isTTY = Boolean(process.stdin.isTTY),
+  shortcutUrl = UNIP_CONTEUDO_URL,
+  portalLabel = 'Conteúdo Programático',
   copyFn = copyToClipboard,
   logger = console,
 } = {}) {
@@ -108,13 +130,13 @@ export function startCopyLinkPrompt({
     const cmd = String(line ?? '').trim().toLowerCase();
     if (cmd === 'c' || cmd === 'copiar') {
       try {
-        copyFn(UNIP_CONTEUDO_URL);
-        logger.log(`Link copiado para a área de transferência: ${UNIP_CONTEUDO_URL}`);
+        copyFn(shortcutUrl);
+        logger.log(`Link copiado para a área de transferência: ${shortcutUrl}`);
       } catch (err) {
         logger.warn(`Não foi possível copiar automaticamente: ${err.message}`);
       }
     } else if (cmd) {
-      logger.log('Digite "c" ou "copiar" e pressione Enter para copiar o link de Conteúdo Programático.');
+      logger.log(`Digite "c" ou "copiar" e pressione Enter para copiar o link de ${portalLabel}.`);
     }
   });
 
@@ -126,11 +148,111 @@ export function startCopyLinkPrompt({
 }
 
 /**
+ * Garante que uma aba do contexto esteja pronta no portal alvo, seguindo SSO automático quando possível.
+ */
+export async function ensurePortalPage(
+  context,
+  {
+    targetUrl,
+    ssoUrl,
+    postSsoUrl,
+    isPageReady = isConteudoTableVisible,
+    shortcutUrl = UNIP_CONTEUDO_URL,
+    portalLabel = 'Conteúdo Programático',
+    timeoutMs = 300000,
+    logger = console,
+  } = {},
+) {
+  let activePage = await findReadyPortalPage(context, isPageReady);
+  if (activePage) {
+    return activePage;
+  }
+
+  const page = context.pages().find((p) => !p.isClosed()) || (await context.newPage());
+  if (targetUrl) {
+    await page.goto(targetUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
+  }
+
+  activePage = await findReadyPortalPage(context, isPageReady);
+  if (activePage) {
+    return activePage;
+  }
+
+  let ssoAttempted = false;
+  let postSsoAttempted = false;
+
+  const tryAutoTransitions = async () => {
+    if (ssoUrl && !ssoAttempted) {
+      for (const p of context.pages()) {
+        if (!p.isClosed() && (await isAuthenticatedCentralPage(p))) {
+          ssoAttempted = true;
+          await p.goto(ssoUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
+          await p.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+          break;
+        }
+      }
+    }
+
+    if (postSsoUrl && !postSsoAttempted) {
+      const readyNow = await findReadyPortalPage(context, isPageReady);
+      if (!readyNow) {
+        const current = context.pages().find((p) => !p.isClosed());
+        const currentUrl = current ? current.url() : '';
+        if (current && currentUrl !== targetUrl && !currentUrl.includes('/login')) {
+          const isCentral = await isAuthenticatedCentralPage(current);
+          const hasPw = await current
+            .evaluate(() => Boolean(document.querySelector('input[type="password"]')))
+            .catch(() => false);
+          if (!isCentral && !hasPw) {
+            postSsoAttempted = true;
+            await current.goto(postSsoUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
+          }
+        }
+      }
+    }
+  };
+
+  await tryAutoTransitions();
+  activePage = await findReadyPortalPage(context, isPageReady);
+  if (activePage) {
+    return activePage;
+  }
+
+  logger.log(
+    `Aguardando login manual no portal da UNIP... Após entrar, navegue (se necessário) até ${portalLabel}.`,
+  );
+  logger.log(`Link direto de ${portalLabel}: ${shortcutUrl}`);
+  logger.log('Dica: digite "c" ou "copiar" e pressione Enter para copiar esse link.');
+
+  const promptHandle = startCopyLinkPrompt({ shortcutUrl, portalLabel, logger });
+  const deadline = Date.now() + timeoutMs;
+  try {
+    while (Date.now() < deadline) {
+      await tryAutoTransitions();
+      activePage = await findReadyPortalPage(context, isPageReady);
+      if (activePage) {
+        return activePage;
+      }
+      await page.waitForTimeout(250);
+    }
+  } finally {
+    promptHandle.stop();
+  }
+
+  throw new Error(`Tempo esgotado aguardando ${portalLabel} ficar pronto.`);
+}
+
+/**
  * Abre sessão persistente no portal da UNIP e aguarda login manual se necessário.
  */
 export async function openUnipSession({
   userDataDir,
   targetUrl = UNIP_LOGIN_URL,
+  ssoUrl,
+  postSsoUrl,
+  isPageReady = isConteudoTableVisible,
+  shortcutUrl = UNIP_CONTEUDO_URL,
+  portalLabel = 'Conteúdo Programático',
   headless = false,
   browser,
   timeoutMs = 300000,
@@ -144,40 +266,27 @@ export async function openUnipSession({
   logger.log(`Navegador em uso: ${browserLabel}`);
   await installPrintBlocker(context);
 
-  const page = context.pages()[0] || (await context.newPage());
-  await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
+  try {
+    const activePage = await ensurePortalPage(context, {
+      targetUrl,
+      ssoUrl,
+      postSsoUrl,
+      isPageReady,
+      shortcutUrl,
+      portalLabel,
+      timeoutMs,
+      logger,
+    });
 
-  let activePage = await findReadyConteudoPage(context);
-  if (!activePage) {
-    logger.log(
-      'Aguardando login manual no portal da UNIP... Após entrar, navegue (se necessário) até Conteúdo Programático.',
-    );
-    logger.log(`Link direto do Conteúdo Programático: ${UNIP_CONTEUDO_URL}`);
-    logger.log('Dica: digite "c" ou "copiar" e pressione Enter para copiar esse link.');
-
-    const promptHandle = startCopyLinkPrompt({ logger });
-    const deadline = Date.now() + timeoutMs;
-    try {
-      while (Date.now() < deadline) {
-        activePage = await findReadyConteudoPage(context);
-        if (activePage) break;
-        await page.waitForTimeout(250);
-      }
-    } finally {
-      promptHandle.stop();
-    }
-  }
-
-  if (!activePage) {
+    return {
+      context,
+      page: activePage,
+      close: async () => {
+        await context.close();
+      },
+    };
+  } catch (err) {
     await context.close().catch(() => {});
-    throw new Error('Tempo esgotado aguardando a tabela de Conteúdo Programático ficar visível.');
+    throw err;
   }
-
-  return {
-    context,
-    page: activePage,
-    close: async () => {
-      await context.close();
-    },
-  };
 }
