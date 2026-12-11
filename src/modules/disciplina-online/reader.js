@@ -1,0 +1,181 @@
+import { parseDisciplineHeader, sanitizeSegment } from '../../naming.js';
+
+const FILE_EXTENSIONS_REGEX =
+  /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|webp|txt|csv|rtf|zip|rar|7z|odt|ods|odp)(\?|#|$)/i;
+
+/**
+ * Verifica se a aba atual do Disciplina On-line está autenticada e pronta.
+ */
+export async function isDisciplinaOnlineReady(page) {
+  return page
+    .evaluate(() => {
+      if (document.readyState !== 'complete') return false;
+      const hasPassword = Array.from(document.querySelectorAll('input[type="password"]')).some((el) => {
+        const s = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      });
+      if (hasPassword) return false;
+      return Boolean(
+        document.querySelector('a[href*="/disciplina/detalhes/"], #lista-conteudos a[href*="/conteudo/detalhes/"]'),
+      );
+    })
+    .catch(() => false);
+}
+
+/**
+ * Extrai todas as disciplinas disponíveis em /disciplina/lista (On-line e Presencial/ED).
+ */
+export async function extractOnlineDisciplines(page) {
+  const baseUrl = page.url();
+  const rawList = await page.evaluate(() => {
+    const anchors = Array.from(document.querySelectorAll('a[href*="/disciplina/detalhes/"]'));
+    return anchors
+      .filter((a) => !a.closest('.disciplina-sem-conteudo') && !a.classList.contains('Ava'))
+      .map((a) => ({
+        title: (a.textContent || '').replace(/\s+/g, ' ').trim(),
+        href: a.getAttribute('href') || '',
+      }));
+  });
+
+  const seenUrls = new Set();
+  const disciplines = [];
+  for (const item of rawList) {
+    if (!item.href) continue;
+    const absUrl = new URL(item.href, baseUrl).href;
+    if (seenUrls.has(absUrl)) continue;
+    seenUrls.add(absUrl);
+
+    const parsed = parseDisciplineHeader(item.title || absUrl);
+    disciplines.push({
+      title: item.title,
+      url: absUrl,
+      ...parsed,
+    });
+  }
+  return disciplines;
+}
+
+/**
+ * Extrai o cabeçalho da disciplina e os módulos da barra lateral em /disciplina/detalhes/<id>.
+ */
+export async function extractDisciplineModules(page) {
+  const baseUrl = page.url();
+  const data = await page.evaluate(() => {
+    const headerEl =
+      document.querySelector('#topo-mig-caminho u') || document.querySelector('#topo-mig-caminho');
+    const headerText = (headerEl?.textContent || '').replace(/\s+/g, ' ').trim();
+
+    const anchors = Array.from(
+      document.querySelectorAll('#lista-conteudos li a.titulo[href*="/conteudo/detalhes/"], a.titulo[href*="/conteudo/detalhes/"]'),
+    );
+    const items = anchors.map((a) => ({
+      title: (a.textContent || '').replace(/\s+/g, ' ').trim(),
+      href: a.getAttribute('href') || '',
+      rel: a.getAttribute('rel') || '',
+    }));
+
+    return { headerText, items };
+  });
+
+  const parsedHeader = parseDisciplineHeader(data.headerText);
+  const seenUrls = new Set();
+  const modules = [];
+
+  data.items.forEach((item) => {
+    if (!item.href) return;
+    const contentUrl = new URL(item.href, baseUrl).href;
+    if (seenUrls.has(contentUrl)) return;
+    seenUrls.add(contentUrl);
+
+    const index = modules.length + 1;
+    const prefix = String(index).padStart(2, '0');
+    const modSeg = sanitizeSegment(item.title) || `MODULO_${index}`;
+    const idMatch = contentUrl.match(/\/conteudo\/detalhes\/(\d+)/i);
+    const conteudoId = item.rel || (idMatch ? idMatch[1] : '');
+    const exerciseUrl = conteudoId ? new URL(`/exercicio/lista/${conteudoId}`, baseUrl).href : '';
+
+    modules.push({
+      index,
+      title: item.title || `Módulo ${index}`,
+      folderName: `${prefix}_${modSeg}`,
+      contentUrl,
+      exerciseUrl,
+    });
+  });
+
+  return {
+    discipline: parsedHeader,
+    modules,
+  };
+}
+
+/**
+ * Extrai links de arquivos anexados dentro da página de conteúdo do módulo (/conteudo/detalhes/<id>).
+ */
+export async function extractModuleAttachments(page) {
+  const baseUrl = page.url();
+  const rawLinks = await page.evaluate(() => {
+    return Array.from(document.querySelectorAll('a[href]')).map((a) => {
+      const href = (a.getAttribute('href') || '').trim();
+      const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
+      const title = (a.getAttribute('title') || '').trim();
+      const hasDownloadAttr = a.hasAttribute('download');
+      const onclick = (a.getAttribute('onclick') || '').trim();
+      const img = a.querySelector('img');
+      const imgSrc = (img?.getAttribute('src') || '').trim();
+      return { href, text, title, hasDownloadAttr, onclick, imgSrc };
+    });
+  });
+
+  const seenUrls = new Set();
+  const attachments = [];
+
+  rawLinks.forEach((link, idx) => {
+    const { href, text, title, hasDownloadAttr, onclick, imgSrc } = link;
+    if (!href || href === '#' || href.toLowerCase().startsWith('javascript:')) return;
+    if (/\/(login|disciplina|conteudo\/detalhes|exercicio\/lista)\b/i.test(href)) return;
+    if (/print|imprim/i.test(`${text} ${title} ${onclick}`)) return;
+
+    const isFileExt = FILE_EXTENSIONS_REGEX.test(href);
+    const isDownloadRoute = /\/(arquivo|arquivos|anexo|anexos|download|material|midia|upload)\b/i.test(href);
+    const hasFileIcon = /(word|doc|pdf|excel|xls|ppt|img|txt|zip|arquivo|anexo|download)/i.test(imgSrc);
+
+    if (!hasDownloadAttr && !isFileExt && !isDownloadRoute && !hasFileIcon) {
+      return;
+    }
+
+    const absUrl = new URL(href, baseUrl).href;
+    if (seenUrls.has(absUrl)) return;
+    seenUrls.add(absUrl);
+
+    attachments.push({
+      index: idx,
+      url: absUrl,
+      label: text || title || '',
+    });
+  });
+
+  return attachments;
+}
+
+/**
+ * Verifica se a página /exercicio/lista/<id> possui exercícios imprimíveis.
+ */
+export async function detectExerciseState(page) {
+  return page
+    .evaluate(() => {
+      const text = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+      if (!text || /não\s+há\s+exerc[ií]cio|nenhum\s+exerc[ií]cio/i.test(text)) {
+        return { available: false };
+      }
+      const hasNormalRadio = Array.from(document.querySelectorAll('input[type="radio"]')).some((r) =>
+        /normal/i.test(`${r.parentElement?.textContent || ''} ${r.value || ''}`),
+      );
+      const hasPrintBtn = Array.from(document.querySelectorAll('input[type="button"], input[type="submit"], button, a')).some(
+        (el) => /imprimir/i.test(`${el.textContent || ''} ${el.getAttribute('value') || ''}`),
+      );
+      return { available: hasNormalRadio && hasPrintBtn };
+    })
+    .catch(() => ({ available: false }));
+}

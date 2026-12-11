@@ -1,0 +1,258 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+import { installPrintBlocker, createHtmlPdfRenderer } from '../src/core/downloader.js';
+import { isExistingValidFile, isExistingValidPdf } from '../src/naming.js';
+import { runDisciplinaOnline } from '../src/modules/disciplina-online/runner.js';
+
+async function launchBrowser() {
+  for (const channel of ['chrome', 'msedge']) {
+    try {
+      return await chromium.launch({ channel, headless: true });
+    } catch {
+      // Tenta próximo canal
+    }
+  }
+  throw new Error('Nenhum navegador compatível encontrado.');
+}
+
+function createOnlineServer() {
+  const samplePdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
+  let pdfAnexoAttempts = 0;
+
+  const listaHtml = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Lista de Disciplinas</title></head>
+<body>
+  <div id="caixa-online">
+    <ul class="online-lista">
+      <li><a href="/disciplina/detalhes/6300">53A1 - ALGEBRA LINEAR</a> <span class="legenda">DP/AD</span></li>
+      <li><span class="disciplina-ava-text">D11F - EMPREENDEDORISMO</span> <a class="Ava" href="#" onclick="window.open('urlblackboard');">AVA</a></li>
+    </ul>
+  </div>
+  <div id="caixa-presencial">
+    <ul class="presencial-lista">
+      <li><a href="/disciplina/detalhes/6322">J984 - QUALIDADE DE SOFTWARE</a> <span class="disciplina-ed-grade">ED</span></li>
+      <li><span class="disciplina-sem-conteudo">77B6 - ESTAGIO (SEM CONTEÚDO)</span></li>
+    </ul>
+  </div>
+</body></html>`;
+
+  const detalhes6300Html = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Álgebra Linear</title></head>
+<body>
+  <div id="topo-mig-caminho">VOCÊ ESTÁ EM: <u>53A1 - ALGEBRA LINEAR</u> - On-line</div>
+  <a href="/disciplina/lista" class="btn-voltar-para-disciplinas">Minhas disciplinas</a>
+  <ul id="lista-conteudos">
+    <li class="selecionado"><a class="titulo" href="/conteudo/detalhes/91581" rel="91581">Módulo 0 - Apresentação</a></li>
+    <li><a class="titulo" href="/conteudo/detalhes/91582" rel="91582">Módulo I - Espaço Vetorial</a></li>
+  </ul>
+  <div id="container-conteudo">
+    <button id="btn-exercicio" data-content="../../exercicio/lista/91581"><span id="qtdExercicio">Não há exercício</span></button>
+    <iframe id="ifrm-conteudo" src="/conteudo/detalhes/91581"></iframe>
+  </div>
+</body></html>`;
+
+  const detalhes6322Html = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Qualidade de Software</title></head>
+<body>
+  <div id="topo-mig-caminho">VOCÊ ESTÁ EM: <u>J984 - QUALIDADE DE SOFTWARE</u> - On-line</div>
+  <a href="/disciplina/lista" class="btn-voltar-para-disciplinas">Minhas disciplinas</a>
+  <ul id="lista-conteudos">
+    <li><a class="titulo" href="/conteudo/detalhes/99001" rel="99001">Módulo 0 - Conceitos</a></li>
+  </ul>
+</body></html>`;
+
+  const server = http.createServer((req, res) => {
+    if (req.url === '/disciplina/lista') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(listaHtml);
+      return;
+    }
+    if (req.url === '/disciplina/detalhes/6300') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(detalhes6300Html);
+      return;
+    }
+    if (req.url === '/disciplina/detalhes/6322') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(detalhes6322Html);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/91581') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <h4>Módulo 0 - Apresentação</h4>
+        <a href="#" onclick="window.print(); return false;" title="Imprimir"><i class="fa fa-print"></i></a>
+        <p>Texto de apresentação</p>
+        <a href="/arquivos/plano_estudo.docx">Plano de Estudo (Word)</a>
+        <a href="/arquivos/diagrama.jpg">Diagrama</a>
+        <a href="/arquivos/leia_me.txt">Notas TXT</a>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/91582') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <h4>Módulo I - Espaço Vetorial</h4>
+        <a href="#" onclick="window.print(); return false;" title="Imprimir"><i class="fa fa-print"></i></a>
+        <p>Definição de espaço vetorial.</p>
+        <a href="/arquivos/material_complementar.pdf">Material Complementar</a>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/99001') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <h4>Módulo 0 - Conceitos</h4>
+        <p>Conteúdo ED Qualidade de Software</p>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/exercicio/lista/91581' || req.url === '/exercicio/lista/99001') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body><div>Não há exercício</div></body></html>');
+      return;
+    }
+    if (req.url === '/exercicio/lista/91582') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <form>
+          <label><input type="radio" name="tipo" value="normal">Impressão normal</label>
+          <label><input type="radio" name="tipo" value="entrega">Impressão para entrega</label>
+          <label><input type="radio" name="tipo" value="escolha">Escolha os Exercícios</label>
+          <button type="button" onclick="window.open('/exercicio/imprimir/91582', '_blank')">Imprimir</button>
+        </form>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/exercicio/imprimir/91582') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body onload="window.print()"><h1>Exercícios Módulo I</h1><p>Questão 1...</p></body></html>');
+      return;
+    }
+    if (req.url === '/arquivos/plano_estudo.docx') {
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      res.end(Buffer.from('PK\x03\x04word'));
+      return;
+    }
+    if (req.url === '/arquivos/diagrama.jpg') {
+      res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+      res.end(Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+      return;
+    }
+    if (req.url === '/arquivos/leia_me.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Conteúdo em texto puro');
+      return;
+    }
+    if (req.url === '/arquivos/material_complementar.pdf') {
+      pdfAnexoAttempts += 1;
+      if (pdfAnexoAttempts === 1) {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end('Erro transitório');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': samplePdf.length });
+      res.end(samplePdf);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  return { server, getPdfAnexoAttempts: () => pdfAnexoAttempts };
+}
+
+test('runDisciplinaOnline baixa conteúdos, anexos multi-formato e exercícios com retry e idempotência', async () => {
+  const { server, getPdfAnexoAttempts } = createOnlineServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}/disciplina/lista`;
+  const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-online-out-'));
+
+  const browser = await launchBrowser();
+  const renderer = createHtmlPdfRenderer();
+
+  try {
+    const context = await browser.newContext({ acceptDownloads: true });
+    await installPrintBlocker(context);
+    const page = await context.newPage();
+    await page.goto(baseUrl);
+
+    const logs1 = [];
+    const summary1 = await runDisciplinaOnline({
+      page,
+      context,
+      outputDir,
+      renderHtmlToPdf: renderer.renderHtmlToPdf,
+      logger: {
+        log: (m) => logs1.push(String(m)),
+        warn: (m) => logs1.push(String(m)),
+        error: (m) => logs1.push(String(m)),
+      },
+      delayMs: 0,
+    });
+
+    // 2 disciplinas:
+    // 6300 -> Mod 0 (CONTEUDO.pdf + 3 anexos = 4) + Mod I (CONTEUDO.pdf + 1 anexo + EXERCICIOS.pdf = 3) = 7
+    // 6322 (ED) -> Mod 0 (CONTEUDO.pdf = 1)
+    assert.deepEqual(summary1, {
+      total: 8,
+      downloaded: 8,
+      skippedExisting: 0,
+      unavailable: 0,
+      failed: 0,
+    });
+    assert.equal(getPdfAnexoAttempts(), 2);
+
+    const mod0Dir = path.join(outputDir, 'ALGEBRA_LINEAR_53A1', '01_MÓDULO_0_APRESENTAÇÃO');
+    const mod1Dir = path.join(outputDir, 'ALGEBRA_LINEAR_53A1', '02_MÓDULO_I_ESPAÇO_VETORIAL');
+    const edDir = path.join(outputDir, 'QUALIDADE_DE_SOFTWARE_J984', '01_MÓDULO_0_CONCEITOS');
+
+    assert.equal(isExistingValidPdf(path.join(mod0Dir, 'CONTEUDO.pdf')), true);
+    assert.equal(isExistingValidFile(path.join(mod0Dir, 'PLANO_ESTUDO.docx')), true);
+    assert.equal(isExistingValidFile(path.join(mod0Dir, 'DIAGRAMA.jpg')), true);
+    assert.equal(isExistingValidFile(path.join(mod0Dir, 'LEIA_ME.txt')), true);
+    assert.equal(fs.existsSync(path.join(mod0Dir, 'EXERCICIOS.pdf')), false);
+
+    assert.equal(isExistingValidPdf(path.join(mod1Dir, 'CONTEUDO.pdf')), true);
+    assert.equal(isExistingValidPdf(path.join(mod1Dir, 'MATERIAL_COMPLEMENTAR.pdf')), true);
+    assert.equal(isExistingValidPdf(path.join(mod1Dir, 'EXERCICIOS.pdf')), true);
+    assert.equal(isExistingValidPdf(path.join(edDir, 'CONTEUDO.pdf')), true);
+
+    await page.goto(baseUrl);
+    const logs2 = [];
+    const summary2 = await runDisciplinaOnline({
+      page,
+      context,
+      outputDir,
+      renderHtmlToPdf: renderer.renderHtmlToPdf,
+      logger: {
+        log: (m) => logs2.push(String(m)),
+        warn: (m) => logs2.push(String(m)),
+        error: (m) => logs2.push(String(m)),
+      },
+      delayMs: 0,
+    });
+
+    assert.deepEqual(summary2, {
+      total: 8,
+      downloaded: 0,
+      skippedExisting: 8,
+      unavailable: 0,
+      failed: 0,
+    });
+    assert.match(logs1.join('\n'), /\[BAIXADO\]/);
+    assert.match(logs2.join('\n'), /\[JÁ EXISTE\]/);
+  } finally {
+    await renderer.close();
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
