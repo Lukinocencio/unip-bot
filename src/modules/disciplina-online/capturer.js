@@ -8,13 +8,13 @@ import {
   resolveUniqueFilePath,
   sanitizeFileName,
 } from '../../naming.js';
-import { detectExerciseState } from './reader.js';
+import { detectExerciseState, waitForOnlineContentLoaded } from './reader.js';
 
-export async function assertAuthenticatedHtmlResponse(page, response, contextLabel = 'página') {
+export async function assertAuthenticatedHtmlResponse(frameOrPage, response, contextLabel = 'página') {
   if (response && response.status() >= 400) {
     throw new Error(`Erro HTTP ${response.status()} ao carregar ${contextLabel}.`);
   }
-  const hasLoginForm = await page
+  const hasLoginForm = await frameOrPage
     .evaluate(() =>
       Array.from(document.querySelectorAll('input[type="password"]')).some((el) => {
         const s = window.getComputedStyle(el);
@@ -28,14 +28,79 @@ export async function assertAuthenticatedHtmlResponse(page, response, contextLab
   }
 }
 
-async function renderPageHtmlToPdf({ page, context, destPath, renderHtmlToPdf }) {
-  const html = await page.content();
+/**
+ * Serializa um snapshot HTML estático do DOM atual sem scripts nem loaders ocultos/visíveis.
+ */
+export async function serializeCleanHtmlSnapshot(frameOrPage) {
+  return frameOrPage.evaluate(() => {
+    const taggedHidden = [];
+    const checkedInputs = [];
+
+    document.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach((inp) => {
+      if (inp.checked) {
+        inp.setAttribute('data-unip-checked', '1');
+        checkedInputs.push(inp);
+      }
+    });
+
+    if (document.body) {
+      document.body.querySelectorAll('*').forEach((el) => {
+        const s = window.getComputedStyle(el);
+        if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') {
+          el.setAttribute('data-unip-hidden', '1');
+          taggedHidden.push(el);
+        }
+      });
+    }
+
+    const clone = document.documentElement.cloneNode(true);
+
+    checkedInputs.forEach((inp) => inp.removeAttribute('data-unip-checked'));
+    taggedHidden.forEach((el) => el.removeAttribute('data-unip-hidden'));
+
+    clone.querySelectorAll('script, noscript, [data-unip-hidden="1"]').forEach((n) => n.remove());
+    clone
+      .querySelectorAll(
+        '[id*="carregando" i], [class*="carregando" i], [id*="loading" i], [class*="loading" i], img[src*="loading" i]',
+      )
+      .forEach((n) => n.remove());
+
+    clone.querySelectorAll('[data-unip-checked="1"]').forEach((inp) => {
+      inp.setAttribute('checked', 'checked');
+      inp.removeAttribute('data-unip-checked');
+    });
+
+    clone.querySelectorAll('div, span, p').forEach((el) => {
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/^carregando(\s+o\s+conte[uú]do|\s+exerc[ií]cios?)?\.?$/i.test(txt)) {
+        el.remove();
+      }
+    });
+
+    return `<!doctype html>\n${clone.outerHTML}`;
+  });
+}
+
+async function renderPageHtmlToPdf({ target, page, context, destPath, renderHtmlToPdf, contentTimeoutMs = 20000 }) {
+  const activeTarget = target || page;
+  await waitForOnlineContentLoaded(activeTarget, { timeoutMs: contentTimeoutMs });
+  const html = await serializeCleanHtmlSnapshot(activeTarget);
   const storageState = await context.storageState();
-  const pdfBuffer = await renderHtmlToPdf(html, page.url(), storageState);
+  const pdfBuffer = await renderHtmlToPdf(html, activeTarget.url(), storageState);
   writeFileAtomically(destPath, pdfBuffer, { requirePdf: true });
 }
 
-async function tryCapturePopupOrDownload({ page, context, triggerFn, destPath, renderHtmlToPdf, timeoutMs = 4000 }) {
+async function tryCapturePopupOrDownload({
+  target,
+  page,
+  context,
+  triggerFn,
+  destPath,
+  renderHtmlToPdf,
+  contentTimeoutMs = 20000,
+  timeoutMs = 4000,
+}) {
+  const activeTarget = target || page;
   let openedPopup = null;
   let capturedDownload = null;
 
@@ -61,7 +126,7 @@ async function tryCapturePopupOrDownload({ page, context, triggerFn, destPath, r
     }
 
     if (capturedDownload) {
-      const userAgent = await page.evaluate(() => navigator.userAgent).catch(() => undefined);
+      const userAgent = await activeTarget.evaluate(() => navigator.userAgent).catch(() => undefined);
       const res = await downloadAuthenticatedUrl(context, capturedDownload.url(), { userAgent, expectPdf: true });
       writeFileAtomically(destPath, res.buffer, { requirePdf: true });
       return { status: 'downloaded', mode: 'download' };
@@ -87,7 +152,14 @@ async function tryCapturePopupOrDownload({ page, context, triggerFn, destPath, r
         }
       }
 
-      await renderPageHtmlToPdf({ page: openedPopup, context, destPath, renderHtmlToPdf });
+      await renderPageHtmlToPdf({
+        target: openedPopup,
+        page: openedPopup,
+        context,
+        destPath,
+        renderHtmlToPdf,
+        contentTimeoutMs,
+      });
       return { status: 'downloaded', mode: 'popup-html' };
     }
 
@@ -105,34 +177,47 @@ async function tryCapturePopupOrDownload({ page, context, triggerFn, destPath, r
 }
 
 /**
- * Captura o conteúdo do módulo (/conteudo/detalhes/<id>) como CONTEUDO.pdf.
+ * Captura o conteúdo do módulo (/conteudo/detalhes/<id> ou frame) como CONTEUDO.pdf.
  */
-export async function captureModuleContentPdf({ page, context, destPath, renderHtmlToPdf }) {
-  const printerLocator = page
+export async function captureModuleContentPdf({
+  target,
+  page,
+  context,
+  destPath,
+  renderHtmlToPdf,
+  contentTimeoutMs = 20000,
+}) {
+  const activeTarget = target || page;
+  await waitForOnlineContentLoaded(activeTarget, { timeoutMs: contentTimeoutMs });
+
+  const printerLocator = activeTarget
     .locator('a[onclick*="print"], button[onclick*="print"], a:has(.fa-print), button:has(.fa-print)')
     .first();
 
   if ((await printerLocator.count()) > 0 && (await printerLocator.isVisible().catch(() => false))) {
     const captured = await tryCapturePopupOrDownload({
+      target: activeTarget,
       page,
       context,
       triggerFn: () => printerLocator.click().catch(() => {}),
       destPath,
       renderHtmlToPdf,
+      contentTimeoutMs,
       timeoutMs: 1200,
     });
     if (captured) return captured;
   }
 
-  await renderPageHtmlToPdf({ page, context, destPath, renderHtmlToPdf });
+  await renderPageHtmlToPdf({ target: activeTarget, page, context, destPath, renderHtmlToPdf, contentTimeoutMs });
   return { status: 'downloaded', mode: 'html-print' };
 }
 
 /**
  * Baixa um anexo do módulo via HTTP autenticado (com fallback para download via clique).
  */
-export async function captureModuleAttachment({ page, context, attachment, moduleDir, usedPaths }) {
-  const userAgent = await page.evaluate(() => navigator.userAgent).catch(() => undefined);
+export async function captureModuleAttachment({ target, page, context, attachment, moduleDir, usedPaths }) {
+  const activeTarget = target || page;
+  const userAgent = await activeTarget.evaluate(() => navigator.userAgent).catch(() => undefined);
 
   // Pré-checagem idempotente quando a URL já traz nome com extensão explícita
   try {
@@ -163,7 +248,9 @@ export async function captureModuleAttachment({ page, context, attachment, modul
     };
     page.on('download', onDl);
     try {
-      const link = page.locator(`a[href="${attachment.url}"], a[href$="${new URL(attachment.url).pathname}"]`).first();
+      const link = activeTarget
+        .locator(`a[href="${attachment.url}"], a[href$="${new URL(attachment.url).pathname}"]`)
+        .first();
       if ((await link.count()) > 0) {
         await link.click().catch(() => {});
         const deadline = Date.now() + 3000;
@@ -196,21 +283,28 @@ export async function captureModuleAttachment({ page, context, attachment, modul
   }
 
   const rawName = downloaded.suggestedFileName || attachment.label || 'anexo';
-  const target = resolveUniqueFilePath(moduleDir, rawName, usedPaths);
-  if (target.alreadyExists) {
-    return { status: 'skipped_existing', filePath: target.filePath, fileName: target.fileName };
+  const targetFile = resolveUniqueFilePath(moduleDir, rawName, usedPaths);
+  if (targetFile.alreadyExists) {
+    return { status: 'skipped_existing', filePath: targetFile.filePath, fileName: targetFile.fileName };
   }
 
-  writeFileAtomically(target.filePath, downloaded.buffer, {
-    requirePdf: target.filePath.toLowerCase().endsWith('.pdf'),
+  writeFileAtomically(targetFile.filePath, downloaded.buffer, {
+    requirePdf: targetFile.filePath.toLowerCase().endsWith('.pdf'),
   });
-  return { status: 'downloaded', filePath: target.filePath, fileName: target.fileName };
+  return { status: 'downloaded', filePath: targetFile.filePath, fileName: targetFile.fileName };
 }
 
 /**
  * Acessa /exercicio/lista/<id>, seleciona "Impressão normal" e salva EXERCICIOS.pdf quando disponível.
  */
-export async function captureModuleExercisesPdf({ page, context, exerciseUrl, destPath, renderHtmlToPdf }) {
+export async function captureModuleExercisesPdf({
+  page,
+  context,
+  exerciseUrl,
+  destPath,
+  renderHtmlToPdf,
+  contentTimeoutMs = 20000,
+}) {
   if (!exerciseUrl) {
     return { status: 'no_exercises' };
   }
@@ -218,6 +312,7 @@ export async function captureModuleExercisesPdf({ page, context, exerciseUrl, de
   const response = await page.goto(exerciseUrl, { waitUntil: 'domcontentloaded' });
   await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
   await assertAuthenticatedHtmlResponse(page, response, 'exercícios do módulo');
+  await waitForOnlineContentLoaded(page, { timeoutMs: contentTimeoutMs });
 
   const state = await detectExerciseState(page);
   if (!state.available) {
@@ -243,11 +338,13 @@ export async function captureModuleExercisesPdf({ page, context, exerciseUrl, de
   }
 
   const captured = await tryCapturePopupOrDownload({
+    target: page,
     page,
     context,
     triggerFn: () => printBtn.click(),
     destPath,
     renderHtmlToPdf,
+    contentTimeoutMs,
     timeoutMs: 4000,
   });
 
@@ -255,7 +352,7 @@ export async function captureModuleExercisesPdf({ page, context, exerciseUrl, de
     return captured;
   }
 
-  await renderPageHtmlToPdf({ page, context, destPath, renderHtmlToPdf });
+  await renderPageHtmlToPdf({ target: page, page, context, destPath, renderHtmlToPdf, contentTimeoutMs });
   return { status: 'downloaded', mode: 'html-print' };
 }
 

@@ -333,3 +333,234 @@ test('runDisciplinaOnline falha em HTTP 500 de conteúdo/exercício e não grava
     await new Promise((resolve) => errServer.close(resolve));
   }
 });
+
+test('runDisciplinaOnline aguarda desaparecimento de CARREGANDO O CONTEÚDO., congela HTML sem <script> e baixa anexos AJAX', async () => {
+  const ajaxServer = http.createServer((req, res) => {
+    if (req.url === '/disciplina/lista') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<div id="caixa-online"><a href="/disciplina/detalhes/6300">53A1 - ALGEBRA LINEAR</a></div>');
+      return;
+    }
+    if (req.url === '/disciplina/detalhes/6300') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <div id="topo-mig-caminho"><u>53A1 - ALGEBRA LINEAR</u></div>
+        <ul id="lista-conteudos">
+          <li><a class="titulo" href="/conteudo/detalhes/500">Módulo 0 - AJAX</a></li>
+          <li><a class="titulo" href="/conteudo/detalhes/501">Módulo I - Travado</a></li>
+        </ul>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/500') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <div id="loader">CARREGANDO O CONTEÚDO.<img src="/content/img/loading-0.9s.svg"></div>
+        <div id="miolo" style="display:none"></div>
+        <script>
+          setTimeout(function () {
+            document.getElementById('loader').style.display = 'none';
+            var miolo = document.getElementById('miolo');
+            miolo.style.display = 'block';
+            miolo.innerHTML = '<h4>Módulo 0</h4><p>Texto real de Álgebra Linear</p><a href="/arquivos/anexo_ajax.docx">Word AJAX</a>';
+          }, 400);
+        </script>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/501') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body><div id="loader">CARREGANDO O CONTEÚDO.</div></body></html>');
+      return;
+    }
+    if (req.url === '/exercicio/lista/500' || req.url === '/exercicio/lista/501') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body>Não há exercício</body></html>');
+      return;
+    }
+    if (req.url === '/arquivos/anexo_ajax.docx') {
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      res.end(Buffer.from('PK\x03\x04ajax-docx'));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => ajaxServer.listen(0, '127.0.0.1', resolve));
+  const { port } = ajaxServer.address();
+  const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-online-ajax-'));
+  const browser = await launchBrowser();
+  const renderer = createHtmlPdfRenderer();
+  const capturedHtmlSnapshots = [];
+
+  try {
+    const context = await browser.newContext({ acceptDownloads: true });
+    await installPrintBlocker(context);
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${port}/disciplina/lista`);
+
+    const summary = await runDisciplinaOnline({
+      page,
+      context,
+      outputDir,
+      contentTimeoutMs: 700,
+      renderHtmlToPdf: async (html, url, storageState) => {
+        capturedHtmlSnapshots.push(html);
+        return renderer.renderHtmlToPdf(html, url, storageState);
+      },
+      logger: { log: () => {}, warn: () => {}, error: () => {} },
+      delayMs: 0,
+    });
+
+    assert.equal(capturedHtmlSnapshots.length, 1);
+    assert.match(capturedHtmlSnapshots[0], /Texto real de Álgebra Linear/);
+    assert.doesNotMatch(capturedHtmlSnapshots[0], /<script\b/i);
+    assert.doesNotMatch(capturedHtmlSnapshots[0], /CARREGANDO O CONTEÚDO\./i);
+
+    const mod0Dir = path.join(outputDir, 'ALGEBRA_LINEAR_53A1', '01_MÓDULO_0_AJAX');
+    const mod1Dir = path.join(outputDir, 'ALGEBRA_LINEAR_53A1', '02_MÓDULO_I_TRAVADO');
+    assert.equal(isExistingValidPdf(path.join(mod0Dir, 'CONTEUDO.pdf')), true);
+    assert.equal(isExistingValidFile(path.join(mod0Dir, 'ANEXO_AJAX.docx')), true);
+    assert.equal(fs.existsSync(path.join(mod1Dir, 'CONTEUDO.pdf')), false);
+    assert.equal(summary.downloaded, 2);
+    assert.equal(summary.failed, 1);
+  } finally {
+    await renderer.close();
+    await browser.close();
+    await new Promise((resolve) => ajaxServer.close(resolve));
+  }
+});
+
+test('runDisciplinaOnline sai de /disciplina/detalhes/6300 para /disciplina/lista, lê via #ifrm-conteudo e ignora (SEM CONTEÚDO)', async () => {
+  const iframeServer = http.createServer((req, res) => {
+    if (req.url === '/disciplina/lista') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <div id="caixa-online">
+          <ul class="online-lista">
+            <li><a href="/disciplina/detalhes/6300">53A1 - ALGEBRA LINEAR</a></li>
+          </ul>
+        </div>
+        <div id="caixa-presencial">
+          <ul class="presencial-lista">
+            <li><a href="/disciplina/detalhes/5301">76B6 - DES DE SISTEMAS DISTRIBUIDOS</a></li>
+            <li><span class="disciplina-sem-conteudo">77B7 - ATIVIDADES COMPLEMENTARES (SEM CONTEÚDO)</span></li>
+            <li><a href="/disciplina/detalhes/9999">77B6 - ESTAGIO (SEM CONTEÚDO)</a></li>
+          </ul>
+        </div>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/disciplina/detalhes/6300') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <div id="topo-mig-caminho"><u>53A1 - ALGEBRA LINEAR</u></div>
+        <ul id="lista-conteudos">
+          <li><a class="titulo" href="/conteudo/detalhes/101" onclick="document.getElementById('ifrm-conteudo').src='/conteudo/detalhes/101'; return false;">Módulo 0 - Iframe</a></li>
+        </ul>
+        <iframe id="ifrm-conteudo" src="/conteudo/detalhes/101"></iframe>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/disciplina/detalhes/5301') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <div id="topo-mig-caminho"><u>76B6 - DES DE SISTEMAS DISTRIBUIDOS</u></div>
+        <ul id="lista-conteudos">
+          <li><a class="titulo" href="/conteudo/detalhes/201">Módulo 0 - Presencial</a></li>
+        </ul>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/101') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <div id="loader">CARREGANDO O CONTEÚDO.</div>
+        <div id="body-content"></div>
+        <script>
+          window.parent && setTimeout(function () {
+            document.getElementById('loader').style.display = 'none';
+            document.getElementById('body-content').innerHTML = '<p>Conteúdo via iframe</p><a href="/arquivos/guia_iframe.txt">Guia</a>';
+          }, 200);
+        </script>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/201') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body><h4>Módulo 0 - Presencial</h4><p>Sistemas Distribuídos</p></body></html>');
+      return;
+    }
+    if (req.url === '/exercicio/lista/101' || req.url === '/exercicio/lista/201') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body>Não há exercício</body></html>');
+      return;
+    }
+    if (req.url === '/arquivos/guia_iframe.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('ok iframe');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => iframeServer.listen(0, '127.0.0.1', resolve));
+  const { port } = iframeServer.address();
+  const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-online-iframe-'));
+  const browser = await launchBrowser();
+  const renderer = createHtmlPdfRenderer();
+  const logs = [];
+
+  try {
+    const context = await browser.newContext({ acceptDownloads: true });
+    await installPrintBlocker(context);
+    const page = await context.newPage();
+    // Simula pouso direto do /sistemas/acesso/138 em /disciplina/detalhes/6300 sem botão "Minhas disciplinas"
+    await page.goto(`http://127.0.0.1:${port}/disciplina/detalhes/6300`);
+
+    const summary = await runDisciplinaOnline({
+      page,
+      context,
+      outputDir,
+      renderHtmlToPdf: renderer.renderHtmlToPdf,
+      logger: {
+        log: (m) => logs.push(String(m)),
+        warn: (m) => logs.push(String(m)),
+        error: (m) => logs.push(String(m)),
+      },
+      delayMs: 0,
+    });
+
+    assert.deepEqual(summary, {
+      total: 3,
+      downloaded: 3,
+      skippedExisting: 0,
+      unavailable: 0,
+      failed: 0,
+    });
+    assert.equal(
+      isExistingValidPdf(path.join(outputDir, 'ALGEBRA_LINEAR_53A1', '01_MÓDULO_0_IFRAME', 'CONTEUDO.pdf')),
+      true,
+    );
+    assert.equal(
+      isExistingValidFile(path.join(outputDir, 'ALGEBRA_LINEAR_53A1', '01_MÓDULO_0_IFRAME', 'GUIA_IFRAME.txt')),
+      true,
+    );
+    assert.equal(
+      isExistingValidPdf(
+        path.join(outputDir, 'DES_DE_SISTEMAS_DISTRIBUIDOS_76B6', '01_MÓDULO_0_PRESENCIAL', 'CONTEUDO.pdf'),
+      ),
+      true,
+    );
+    assert.equal(fs.existsSync(path.join(outputDir, 'ESTAGIO_SEM_CONTEÚDO_77B6')), false);
+    assert.match(logs.join('\n'), /Presencial \(Auto-Avaliação\)|ignorado.*sem conteúdo/i);
+  } finally {
+    await renderer.close();
+    await browser.close();
+    await new Promise((resolve) => iframeServer.close(resolve));
+  }
+});
