@@ -61,13 +61,13 @@ npm.cmd install
 
 ### Execução padrão
 
-Para iniciar a coleta dos Planos de Ensino salvando diretamente na Área de Trabalho:
+Para abrir o menu interativo e escolher o que deseja baixar (Planos de Ensino, Disciplina On-line, AVA ou ambos) com os links exibidos no terminal:
 
 ```powershell
 npm.cmd start
 ```
 
-Também é possível chamar a CLI diretamente pelo Node.js:
+Ou chame um comando diretamente pelo Node.js:
 
 ```powershell
 node src/cli.js planos-ensino
