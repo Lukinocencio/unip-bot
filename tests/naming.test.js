@@ -6,8 +6,12 @@ import path from 'node:path';
 import {
   sanitizeSegment,
   buildDisciplineKey,
+  parseDisciplineHeader,
+  sanitizeFileName,
   isValidPdfBuffer,
   isExistingValidPdf,
+  isExistingValidFile,
+  resolveUniqueFilePath,
   resolveRowTarget,
 } from '../src/naming.js';
 
@@ -78,4 +82,80 @@ test('resolveRowTarget trata colisão de mesmo código com validades distintas e
     third.pdfPath,
     path.join(baseDir, '01_FISICA_PARA_COMPUTACAO_75B4', '01_FISICA_PARA_COMPUTACAO_75B4_2016_1_2018_2_2.pdf'),
   );
+});
+
+test('parseDisciplineHeader extrai código e disciplina do AVA e Disciplina On-line', () => {
+  assert.deepEqual(parseDisciplineHeader('53A1_13701_20262: ÁLGEBRA LINEAR PARA COMPUTAÇÃO'), {
+    codigo: '53A1',
+    disciplina: 'ÁLGEBRA_LINEAR_PARA_COMPUTAÇÃO',
+    key: 'ÁLGEBRA_LINEAR_PARA_COMPUTAÇÃO_53A1',
+  });
+
+  assert.deepEqual(parseDisciplineHeader('VOCÊ ESTÁ EM: D21F - TÓP ATUAÇÃO PROFISSIONAL - CC - On-line'), {
+    codigo: 'D21F',
+    disciplina: 'TÓP_ATUAÇÃO_PROFISSIONAL_CC',
+    key: 'TÓP_ATUAÇÃO_PROFISSIONAL_CC_D21F',
+  });
+
+  assert.deepEqual(parseDisciplineHeader('  53A1 – ALGEBRA LINEAR  '), {
+    codigo: '53A1',
+    disciplina: 'ALGEBRA_LINEAR',
+    key: 'ALGEBRA_LINEAR_53A1',
+  });
+
+  assert.deepEqual(parseDisciplineHeader('Introdução Geral'), {
+    codigo: '',
+    disciplina: 'INTRODUÇÃO_GERAL',
+    key: 'INTRODUÇÃO_GERAL',
+  });
+});
+
+test('sanitizeFileName bloqueia path traversal, nomes reservados e extensões executáveis', () => {
+  assert.equal(sanitizeFileName('Livro-Texto - Unidade I.pdf'), 'LIVRO_TEXTO_UNIDADE_I.pdf');
+  assert.equal(sanitizeFileName('../../CON.docx'), '_CON.docx');
+  assert.equal(sanitizeFileName('folder\\%C3%81lgebra%20Linear.pdf?download=1#top'), 'ÁLGEBRA_LINEAR.pdf');
+  assert.equal(sanitizeFileName('apostila', '.pdf'), 'APOSTILA.pdf');
+  assert.equal(sanitizeFileName('script.exe'), 'SCRIPT.bin');
+  assert.equal(sanitizeFileName('run.ps1'), 'RUN.bin');
+  assert.equal(sanitizeFileName('...'), 'ARQUIVO');
+});
+
+test('isExistingValidFile valida %PDF- para PDFs e tamanho > 0 para outros formatos', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-file-valid-'));
+  const validPdf = path.join(tmpDir, 'doc.PDF');
+  const badPdf = path.join(tmpDir, 'bad.pdf');
+  const validDocx = path.join(tmpDir, 'lista.docx');
+  const emptyTxt = path.join(tmpDir, 'vazio.txt');
+
+  fs.writeFileSync(validPdf, Buffer.from('%PDF-1.4\nok'));
+  fs.writeFileSync(badPdf, Buffer.from('<html>erro</html>'));
+  fs.writeFileSync(validDocx, Buffer.from('PK\x03\x04conteudo'));
+  fs.writeFileSync(emptyTxt, Buffer.alloc(0));
+
+  assert.equal(isExistingValidFile(validPdf), true);
+  assert.equal(isExistingValidFile(badPdf), false);
+  assert.equal(isExistingValidFile(validDocx), true);
+  assert.equal(isExistingValidFile(emptyTxt), false);
+  assert.equal(isExistingValidFile(tmpDir), false);
+  assert.equal(isExistingValidFile(path.join(tmpDir, 'nao-existe.txt')), false);
+});
+
+test('resolveUniqueFilePath gera nomes únicos e detecta arquivo válido existente', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-unique-'));
+  const existing = path.join(tmpDir, 'LISTA_01.docx');
+  fs.writeFileSync(existing, Buffer.from('PK\x03\x04ok'));
+
+  const used = new Set();
+  const r1 = resolveUniqueFilePath(tmpDir, 'lista 01.docx', used);
+  assert.equal(r1.fileName, 'LISTA_01.docx');
+  assert.equal(r1.filePath, existing);
+  assert.equal(r1.alreadyExists, true);
+
+  const r2 = resolveUniqueFilePath(tmpDir, 'Lista-01.DOCX', used);
+  assert.equal(r2.fileName, 'LISTA_01_2.docx');
+  assert.equal(r2.alreadyExists, false);
+
+  const r3 = resolveUniqueFilePath(tmpDir, 'lista 01.docx', used);
+  assert.equal(r3.fileName, 'LISTA_01_3.docx');
+  assert.equal(r3.alreadyExists, false);
 });

@@ -1,24 +1,66 @@
 import path from 'node:path';
+import readline from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
 import {
   BROWSER_CATALOG,
   detectInstalledBrowsers,
   promptBrowserSelection,
 } from './core/browser.js';
-import { openUnipSession, resolveDesktopOutputDir } from './core/session.js';
-import { createHtmlPdfRenderer } from './modules/planos-ensino/pdf-capturer.js';
+import {
+  UNIP_CONTEUDO_URL,
+  UNIP_DISCIPLINA_ONLINE_SSO_URL,
+  UNIP_ONLINE_LISTA_URL,
+  UNIP_AVA_SSO_URL,
+  UNIP_AVA_COURSES_URL,
+  ensurePortalPage,
+  openUnipSession,
+  resolveDesktopOutputDir,
+} from './core/session.js';
+import { createHtmlPdfRenderer } from './core/downloader.js';
 import { runPlanosEnsino } from './modules/planos-ensino/runner.js';
+import { isDisciplinaOnlineReady } from './modules/disciplina-online/reader.js';
+import { runDisciplinaOnline } from './modules/disciplina-online/runner.js';
+import { isAvaCoursesReady } from './modules/ava/reader.js';
+import { runAva } from './modules/ava/runner.js';
 
 const SUPPORTED_BROWSER_IDS = new Set([
   ...BROWSER_CATALOG.map((b) => b.id),
   'edge',
 ]);
 
+export const COMMAND_CATALOG = [
+  {
+    id: 'planos-ensino',
+    label: 'Planos de Ensino',
+    aliases: ['planos', 'plano'],
+  },
+  {
+    id: 'disciplina-online',
+    label: 'Disciplina On-line (On-line + Presenciais Auto-Avaliação)',
+    aliases: ['online', 'disciplina', 'disciplinas'],
+  },
+  {
+    id: 'ava',
+    label: 'AVA / Blackboard (Livros-Texto e Slides)',
+    aliases: ['blackboard', 'unip-digital'],
+  },
+  {
+    id: 'estudos-disciplinares',
+    label: 'Disciplina On-line + AVA (ambos na mesma sessão)',
+    aliases: ['ambos', 'todos', 'ed'],
+  },
+];
+
 function printHelp() {
   console.log(`Uso: node src/cli.js [comando] [opções]
 
+Sem comando em terminal interativo, exibe menu para escolher o módulo desejado.
+
 Comandos:
   planos-ensino                Baixa todos os Planos de Ensino disponíveis (padrão)
-  estudos-disciplinares        Reservado para módulo futuro da Fase 2
+  disciplina-online            Baixa conteúdos, anexos e exercícios do Disciplina On-line
+  ava                          Baixa Livros-Texto e Slides de Aula do AVA (Blackboard)
+  estudos-disciplinares        Executa disciplina-online e ava em sequência na mesma sessão
 
 Opções:
   --out <caminho>              Define pasta de saída personalizada
@@ -28,8 +70,9 @@ Opções:
   --help, -h                   Exibe esta ajuda`);
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   let command = 'planos-ensino';
+  let commandExplicit = false;
   let outputDir = '';
   let browser = '';
   let listBrowsers = false;
@@ -62,12 +105,116 @@ function parseArgs(argv) {
       i += 1;
     } else if (!arg.startsWith('-')) {
       command = arg;
+      commandExplicit = true;
     } else {
       throw new Error(`Opção desconhecida: ${arg}`);
     }
   }
 
-  return { command, outputDir, browser, listBrowsers, headless, help };
+  return { command, commandExplicit, outputDir, browser, listBrowsers, headless, help };
+}
+
+/**
+ * Exibe menu interativo em pt-BR para o usuário escolher qual módulo deseja baixar.
+ */
+export async function promptCommandSelection({ askFn, logger = console } = {}) {
+  let rl = null;
+  const ask =
+    askFn ||
+    (async (question) => {
+      if (!rl) {
+        rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      }
+      return rl.question(question);
+    });
+
+  logger.log('O que você deseja baixar?');
+  COMMAND_CATALOG.forEach((item, index) => {
+    logger.log(`  ${index + 1}. ${item.label}`);
+  });
+
+  try {
+    while (true) {
+      const raw = await ask('Escolha o número da opção [1]: ');
+      const answer = String(raw ?? '').trim();
+
+      if (!answer) {
+        return COMMAND_CATALOG[0].id;
+      }
+
+      if (/^\d+$/.test(answer)) {
+        const index = Number(answer) - 1;
+        if (index >= 0 && index < COMMAND_CATALOG.length) {
+          return COMMAND_CATALOG[index].id;
+        }
+      }
+
+      const normalized = answer.toLowerCase();
+      const byName = COMMAND_CATALOG.find(
+        (item) => item.id === normalized || item.aliases.includes(normalized),
+      );
+      if (byName) {
+        return byName.id;
+      }
+
+      logger.log(`Opção inválida. Digite um número de 1 a ${COMMAND_CATALOG.length}.`);
+    }
+  } finally {
+    if (rl) {
+      rl.close();
+    }
+  }
+}
+
+/**
+ * Retorna linhas informativas com os links correspondentes ao comando escolhido.
+ */
+export function formatCommandLinks(command) {
+  if (command === 'planos-ensino') {
+    return [`Link do portal (Conteúdo Programático): ${UNIP_CONTEUDO_URL}`];
+  }
+  if (command === 'disciplina-online') {
+    return [
+      `Link SSO (Disciplina On-line): ${UNIP_DISCIPLINA_ONLINE_SSO_URL}`,
+      `Link direto da lista         : ${UNIP_ONLINE_LISTA_URL}`,
+    ];
+  }
+  if (command === 'ava') {
+    return [
+      `Link SSO (AVA / UNIP Digital): ${UNIP_AVA_SSO_URL}`,
+      `Link direto dos cursos       : ${UNIP_AVA_COURSES_URL}`,
+    ];
+  }
+  if (command === 'estudos-disciplinares') {
+    return [
+      `Link SSO (Disciplina On-line): ${UNIP_DISCIPLINA_ONLINE_SSO_URL}`,
+      `Link SSO (AVA / UNIP Digital): ${UNIP_AVA_SSO_URL}`,
+    ];
+  }
+  return [];
+}
+
+export function resolveCommandOutputDirs(command, customOut, resolveDesktopFn = resolveDesktopOutputDir) {
+  if (command === 'planos-ensino') {
+    return { planosDir: customOut || resolveDesktopFn({ folderName: 'Planos de Ensino UNIP' }) };
+  }
+  if (command === 'disciplina-online') {
+    return { onlineDir: customOut || resolveDesktopFn({ folderName: 'Disciplinas On-line UNIP' }) };
+  }
+  if (command === 'ava') {
+    return { avaDir: customOut || resolveDesktopFn({ folderName: 'AVA UNIP' }) };
+  }
+  if (command === 'estudos-disciplinares') {
+    return {
+      onlineDir: customOut
+        ? path.join(customOut, 'Disciplinas On-line UNIP')
+        : resolveDesktopFn({ folderName: 'Disciplinas On-line UNIP' }),
+      avaDir: customOut
+        ? path.join(customOut, 'AVA UNIP')
+        : resolveDesktopFn({ folderName: 'AVA UNIP' }),
+    };
+  }
+  return {};
 }
 
 async function resolveSelectedBrowser(requestedBrowser) {
@@ -99,8 +246,26 @@ async function resolveSelectedBrowser(requestedBrowser) {
   return installed[0];
 }
 
+function printSummary(title, summary, outputDir) {
+  console.log(`\n--- ${title} ---`);
+  console.log(`Total processado : ${summary.total}`);
+  console.log(`Baixados agora   : ${summary.downloaded}`);
+  console.log(`Já existentes    : ${summary.skippedExisting}`);
+  console.log(`Indisponíveis    : ${summary.unavailable}`);
+  console.log(`Falhas           : ${summary.failed}`);
+  console.log(`Pasta de destino : ${outputDir}`);
+}
+
 async function main() {
-  const { command, outputDir, browser, listBrowsers, headless, help } = parseArgs(process.argv.slice(2));
+  const {
+    command: initialCommand,
+    commandExplicit,
+    outputDir,
+    browser,
+    listBrowsers,
+    headless,
+    help,
+  } = parseArgs(process.argv.slice(2));
 
   if (help) {
     printHelp();
@@ -120,59 +285,162 @@ async function main() {
     return;
   }
 
-  if (command === 'estudos-disciplinares') {
-    console.log('O módulo de Estudos Disciplinares está reservado para a Fase 2 e ainda não foi implementado.');
-    return;
+  let command = initialCommand;
+  if (!commandExplicit && process.stdin.isTTY) {
+    command = await promptCommandSelection();
   }
 
-  if (command !== 'planos-ensino') {
+  if (!['planos-ensino', 'disciplina-online', 'ava', 'estudos-disciplinares'].includes(command)) {
     console.error(`Comando desconhecido: "${command}". Use --help para ver os comandos disponíveis.`);
     process.exitCode = 1;
     return;
   }
 
+  for (const line of formatCommandLinks(command)) {
+    console.log(line);
+  }
+
   const chosenBrowser = await resolveSelectedBrowser(browser);
-  const finalOutputDir = outputDir || resolveDesktopOutputDir();
+  const dirs = resolveCommandOutputDirs(command, outputDir);
   const userDataDir = path.resolve(process.cwd(), '.auth-profile', chosenBrowser.id);
 
-  console.log('Iniciando coleta de Planos de Ensino da UNIP...');
-  console.log(`Pasta de destino: ${finalOutputDir}`);
-
-  const renderer = createHtmlPdfRenderer({ browser: chosenBrowser.id });
+  const needsRenderer = command !== 'ava';
+  const renderer = needsRenderer ? createHtmlPdfRenderer({ browser: chosenBrowser.id }) : null;
   let session;
 
   try {
-    session = await openUnipSession({
-      userDataDir,
-      headless,
-      browser: chosenBrowser.id,
-      logger: console,
-    });
+    if (command === 'planos-ensino') {
+      console.log('Iniciando coleta de Planos de Ensino da UNIP...');
+      console.log(`Pasta de destino: ${dirs.planosDir}`);
 
-    const summary = await runPlanosEnsino({
-      page: session.page,
-      context: session.context,
-      outputDir: finalOutputDir,
-      renderHtmlToPdf: renderer.renderHtmlToPdf,
-      logger: console,
-    });
+      session = await openUnipSession({
+        userDataDir,
+        headless,
+        browser: chosenBrowser.id,
+        logger: console,
+      });
 
-    console.log('\n--- Resumo da Execução ---');
-    console.log(`Total processado : ${summary.total}`);
-    console.log(`Baixados agora   : ${summary.downloaded}`);
-    console.log(`Já existentes    : ${summary.skippedExisting}`);
-    console.log(`Indisponíveis    : ${summary.unavailable}`);
-    console.log(`Falhas           : ${summary.failed}`);
-    console.log(`Pasta de destino : ${finalOutputDir}`);
+      const summary = await runPlanosEnsino({
+        page: session.page,
+        context: session.context,
+        outputDir: dirs.planosDir,
+        renderHtmlToPdf: renderer.renderHtmlToPdf,
+        logger: console,
+      });
+      printSummary('Resumo da Execução (Planos de Ensino)', summary, dirs.planosDir);
+      return;
+    }
+
+    if (command === 'disciplina-online') {
+      console.log('Iniciando coleta do Disciplina On-line da UNIP...');
+      console.log(`Pasta de destino: ${dirs.onlineDir}`);
+
+      session = await openUnipSession({
+        userDataDir,
+        ssoUrl: UNIP_DISCIPLINA_ONLINE_SSO_URL,
+        isPageReady: isDisciplinaOnlineReady,
+        shortcutUrl: UNIP_DISCIPLINA_ONLINE_SSO_URL,
+        portalLabel: 'Disciplina On-line',
+        headless,
+        browser: chosenBrowser.id,
+        logger: console,
+      });
+
+      const summary = await runDisciplinaOnline({
+        page: session.page,
+        context: session.context,
+        outputDir: dirs.onlineDir,
+        renderHtmlToPdf: renderer.renderHtmlToPdf,
+        logger: console,
+      });
+      printSummary('Resumo da Execução (Disciplina On-line)', summary, dirs.onlineDir);
+      return;
+    }
+
+    if (command === 'ava') {
+      console.log('Iniciando coleta do AVA / Blackboard da UNIP...');
+      console.log(`Pasta de destino: ${dirs.avaDir}`);
+
+      session = await openUnipSession({
+        userDataDir,
+        ssoUrl: UNIP_AVA_SSO_URL,
+        postSsoUrl: UNIP_AVA_COURSES_URL,
+        isPageReady: isAvaCoursesReady,
+        shortcutUrl: UNIP_AVA_SSO_URL,
+        portalLabel: 'AVA / Blackboard',
+        headless,
+        browser: chosenBrowser.id,
+        logger: console,
+      });
+
+      const summary = await runAva({
+        page: session.page,
+        context: session.context,
+        outputDir: dirs.avaDir,
+        logger: console,
+      });
+      printSummary('Resumo da Execução (AVA / Blackboard)', summary, dirs.avaDir);
+      return;
+    }
+
+    if (command === 'estudos-disciplinares') {
+      console.log('Iniciando coleta completa (Disciplina On-line + AVA / Blackboard)...');
+      console.log(`Destino Disciplina On-line: ${dirs.onlineDir}`);
+      console.log(`Destino AVA / Blackboard  : ${dirs.avaDir}`);
+
+      session = await openUnipSession({
+        userDataDir,
+        ssoUrl: UNIP_DISCIPLINA_ONLINE_SSO_URL,
+        isPageReady: isDisciplinaOnlineReady,
+        shortcutUrl: UNIP_DISCIPLINA_ONLINE_SSO_URL,
+        portalLabel: 'Disciplina On-line',
+        headless,
+        browser: chosenBrowser.id,
+        logger: console,
+      });
+
+      const onlineSummary = await runDisciplinaOnline({
+        page: session.page,
+        context: session.context,
+        outputDir: dirs.onlineDir,
+        renderHtmlToPdf: renderer.renderHtmlToPdf,
+        logger: console,
+      });
+      printSummary('Resumo (Disciplina On-line)', onlineSummary, dirs.onlineDir);
+
+      console.log('\nTransicionando sessão para o AVA / Blackboard...');
+      const avaPage = await ensurePortalPage(session.context, {
+        targetUrl: UNIP_AVA_SSO_URL,
+        ssoUrl: UNIP_AVA_SSO_URL,
+        postSsoUrl: UNIP_AVA_COURSES_URL,
+        isPageReady: isAvaCoursesReady,
+        shortcutUrl: UNIP_AVA_SSO_URL,
+        portalLabel: 'AVA / Blackboard',
+        logger: console,
+      });
+
+      const avaSummary = await runAva({
+        page: avaPage,
+        context: session.context,
+        outputDir: dirs.avaDir,
+        logger: console,
+      });
+      printSummary('Resumo (AVA / Blackboard)', avaSummary, dirs.avaDir);
+    }
   } finally {
-    await renderer.close().catch(() => {});
+    if (renderer) {
+      await renderer.close().catch(() => {});
+    }
     if (session) {
       await session.close().catch(() => {});
     }
   }
 }
 
-main().catch((err) => {
-  console.error(`Erro na execução: ${err.message}`);
-  process.exitCode = 1;
-});
+const isEntryPoint = path.resolve(process.argv[1] || '') === fileURLToPath(import.meta.url);
+if (isEntryPoint) {
+  main().catch((err) => {
+    console.error(`Erro na execução: ${err.message}`);
+    process.exitCode = 1;
+  });
+}

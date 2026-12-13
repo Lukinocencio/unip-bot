@@ -1,6 +1,6 @@
 # unip-bot
 
-O **unip-bot** é uma ferramenta de linha de comando (CLI) desenvolvida em Node.js com `playwright-core` para automatizar o download de todos os **Planos de Ensino** disponíveis no portal da Secretaria Online da UNIP. Os documentos são salvos e organizados automaticamente em pastas individuais na Área de Trabalho do Windows, facilitando a consulta e a revisão dos conteúdos ao longo do curso.
+O **unip-bot** é uma ferramenta de linha de comando (CLI) desenvolvida em Node.js com `playwright-core` para automatizar o download de **Planos de Ensino**, materiais do **Disciplina On-line** (conteúdos, anexos e exercícios) e apostilas/slides do **AVA / Blackboard** da UNIP. Os documentos são salvos e organizados automaticamente em pastas na Área de Trabalho do Windows com retomada idempotente.
 
 O projeto foi estruturado de forma modular para permitir que a mesma base de autenticação e sessão seja reutilizada em uma etapa futura (Fase 2) para o download de apostilas de **Estudos Disciplinares**.
 
@@ -61,13 +61,13 @@ npm.cmd install
 
 ### Execução padrão
 
-Para iniciar a coleta dos Planos de Ensino salvando diretamente na Área de Trabalho:
+Para abrir o menu interativo e escolher o que deseja baixar (Planos de Ensino, Disciplina On-line, AVA ou ambos) com os links exibidos no terminal:
 
 ```powershell
 npm.cmd start
 ```
 
-Também é possível chamar a CLI diretamente pelo Node.js:
+Ou chame um comando diretamente pelo Node.js:
 
 ```powershell
 node src/cli.js planos-ensino
@@ -84,7 +84,9 @@ node src/cli.js --help
 | Comando ou Opção | Descrição |
 |---|---|
 | `planos-ensino` | Executa o download de todos os Planos de Ensino disponíveis (comando padrão). |
-| `estudos-disciplinares` | Comando reservado para o módulo futuro da Fase 2. |
+| `disciplina-online` | Baixa conteúdos (`CONTEUDO.pdf`), anexos (`.docx`, `.pdf`, `.jpg`, `.txt`, etc.) e exercícios (`EXERCICIOS.pdf` em *Impressão normal*) do `online.unip.br`. |
+| `ava` | Baixa Livros-Texto e Slides de Aula por unidade no AVA / Blackboard (`ava.ead.unip.br`). |
+| `estudos-disciplinares` | Executa `disciplina-online` e `ava` em sequência na mesma sessão autenticada. |
 | `--out <caminho>` | Define uma pasta de destino personalizada em vez da Área de Trabalho. |
 | `--browser <navegador>` | Escolhe diretamente o navegador (`brave`, `chrome`, `edge`, `vivaldi`, `opera`, `opera-gx` ou `chromium`). |
 | `--list-browsers` | Lista todos os navegadores compatíveis encontrados instalados na máquina. |
@@ -103,6 +105,11 @@ node src/cli.js planos-ensino --browser vivaldi
 
 # Executar salvando em uma pasta personalizada
 node src/cli.js planos-ensino --out "C:\Estudos\UNIP"
+
+# Executar Disciplina On-line, AVA ou ambos na mesma sessão
+node src/cli.js disciplina-online --browser brave
+node src/cli.js ava --browser brave
+node src/cli.js estudos-disciplinares --browser brave
 ```
 
 ### Passo a passo na primeira execução
@@ -129,6 +136,28 @@ Por padrão, os PDFs são salvos na pasta `Planos de Ensino UNIP` dentro da sua 
 ```
 
 Todos os nomes são sanitizados para remover caracteres proibidos no Windows (`< > : " / \ | ? *`), sequências `..` e nomes reservados do sistema, preservando a acentuação em português.
+
+Para os módulos da Fase 2, as pastas são separadas na Área de Trabalho:
+
+```text
+<Área de Trabalho>\
+├── Disciplinas On-line UNIP\
+│   └── ALGEBRA_LINEAR_53A1\
+│       ├── 01_MÓDULO_0_APRESENTAÇÃO\
+│       │   ├── CONTEUDO.pdf
+│       │   └── PLANO_ESTUDO.docx
+│       └── 02_MÓDULO_I_ESPAÇO_VETORIAL\
+│           ├── CONTEUDO.pdf
+│           └── EXERCICIOS.pdf
+└── AVA UNIP\
+    └── ÁLGEBRA_LINEAR_PARA_COMPUTAÇÃO_53A1\
+        ├── UNIDADE_I\
+        │   ├── LIVRO_TEXTO_UNIDADE_I.pdf
+        │   └── SLIDE_UNIDADE_I.pdf
+        └── UNIDADE_II\
+            ├── LIVRO_TEXTO_UNIDADE_II.pdf
+            └── SLIDE_UNIDADE_II.pdf
+```
 
 ---
 

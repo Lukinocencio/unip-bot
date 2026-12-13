@@ -1,41 +1,16 @@
 import fs from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
-import path from 'node:path';
-import { launchHeadlessBrowser } from '../../core/browser.js';
+import {
+  writeFileAtomically,
+  downloadAuthenticatedUrl,
+  installPrintBlocker,
+  createHtmlPdfRenderer,
+} from '../../core/downloader.js';
 import { isValidPdfBuffer } from '../../naming.js';
 
-function injectBaseHref(html, baseUrl) {
-  if (!baseUrl || /<base\b/i.test(html)) {
-    return html;
-  }
-  const safeBase = String(baseUrl).replace(/"/g, '&quot;');
-  const baseTag = `<base href="${safeBase}">`;
-  if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head[^>]*>/i, (match) => `${match}${baseTag}`);
-  }
-  return `${baseTag}${html}`;
-}
+export { installPrintBlocker, createHtmlPdfRenderer };
 
 function writePdfAtomically(destPath, buffer) {
-  const pdfBuffer = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
-  if (!isValidPdfBuffer(pdfBuffer)) {
-    throw new Error('Conteúdo capturado não possui cabeçalho %PDF- válido.');
-  }
-  const dir = path.dirname(destPath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tempPath = `${destPath}.${process.pid}.${Date.now()}.part`;
-  try {
-    fs.writeFileSync(tempPath, pdfBuffer);
-    fs.renameSync(tempPath, destPath);
-  } catch (err) {
-    try {
-      fs.rmSync(tempPath, { force: true });
-    } catch {
-      // Ignora erro ao remover arquivo temporário
-    }
-    throw err;
-  }
+  writeFileAtomically(destPath, buffer, { requirePdf: true });
 }
 
 async function readDownloadBuffer(download) {
@@ -51,57 +26,13 @@ async function readDownloadBuffer(download) {
   return fs.readFileSync(tempFile);
 }
 
-function isCompletePdfBuffer(buffer) {
-  return isValidPdfBuffer(buffer) && buffer.subarray(-1024).includes('%%EOF');
-}
-
-/**
- * Baixa o PDF pelo Node com os cookies da sessão. Só aceita PDF completo (%PDF- ... %%EOF).
- *
- * Por quê: o IIS da UNIP responde DocumentoConteudoProgramatico.aspx com Transfer-Encoding:
- * chunked em um único bloco e fecha a conexão SEM o bloco final 0\r\n\r\n. O PDF chega
- * inteiro, mas todo cliente HTTP estrito trata a resposta como incompleta:
- *   - download do navegador: "canceled" (no Brave: "Verifique a conexão com a Internet");
- *   - route.fetch() e context.request.get(): "aborted";
- *   - https.get do Node: evento "aborted" depois de já ter recebido todos os bytes.
- * Por isso os eventos aborted/error/close também finalizam com o que chegou. O link (param)
- * não é de uso único, então refazer a requisição é seguro.
- */
 async function fetchPdfTolerant(context, url, userAgent) {
-  let parsed;
   try {
-    parsed = new URL(url);
+    const result = await downloadAuthenticatedUrl(context, url, { userAgent, expectPdf: true });
+    return result.buffer;
   } catch {
     return null;
   }
-  const client = parsed.protocol === 'https:' ? https : parsed.protocol === 'http:' ? http : null;
-  if (!client) return null;
-
-  const cookies = await context.cookies(url).catch(() => []);
-  const headers = { Accept: 'application/pdf,*/*' };
-  if (userAgent) headers['User-Agent'] = userAgent;
-  if (cookies.length > 0) headers.Cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
-
-  const buffer = await new Promise((resolve) => {
-    const chunks = [];
-    const finish = () => resolve(Buffer.concat(chunks));
-    const req = client.get(parsed, { headers, timeout: 30000 }, (res) => {
-      if (res.statusCode !== 200) {
-        res.resume();
-        resolve(null);
-        return;
-      }
-      res.on('data', (chunk) => chunks.push(chunk));
-      res.on('end', finish);
-      res.on('aborted', finish); // IIS fecha sem o bloco chunked final
-      res.on('error', finish);
-      res.on('close', finish);
-    });
-    req.on('timeout', () => req.destroy(new Error('Tempo esgotado ao baixar o PDF.')));
-    req.on('error', finish);
-  });
-
-  return isCompletePdfBuffer(buffer) ? buffer : null;
 }
 
 async function readDownloadPdf(download, context, userAgent) {
@@ -114,60 +45,6 @@ async function readDownloadPdf(download, context, userAgent) {
     return refetched;
   }
   throw new Error('O navegador cancelou o download do plano de ensino e não foi possível baixá-lo novamente.');
-}
-
-/**
- * Neutraliza window.print() nas páginas e popups do contexto para evitar diálogo nativo.
- */
-export async function installPrintBlocker(context) {
-  await context.addInitScript(() => {
-    window.print = () => {};
-  });
-}
-
-/**
- * Cria renderizador headless sob demanda para converter HTML autenticado em PDF A4.
- */
-export function createHtmlPdfRenderer(options = {}) {
-  let browserPromise = null;
-
-  async function getBrowser() {
-    if (!browserPromise) {
-      browserPromise = launchHeadlessBrowser(options)
-        .then(({ browser }) => browser)
-        .catch((err) => {
-          browserPromise = null;
-          throw err;
-        });
-    }
-    return browserPromise;
-  }
-
-  return {
-    async renderHtmlToPdf(html, baseUrl, storageState) {
-      const browser = await getBrowser();
-      const context = await browser.newContext(storageState ? { storageState } : {});
-      try {
-        await installPrintBlocker(context);
-        const page = await context.newPage();
-        const htmlWithBase = injectBaseHref(html, baseUrl);
-        try {
-          await page.setContent(htmlWithBase, { waitUntil: 'networkidle', timeout: 8000 });
-        } catch {
-          await page.setContent(htmlWithBase, { waitUntil: 'load', timeout: 8000 });
-        }
-        return await page.pdf({ format: 'A4', printBackground: true });
-      } finally {
-        await context.close();
-      }
-    },
-    async close() {
-      if (!browserPromise) return;
-      const browser = await browserPromise;
-      browserPromise = null;
-      await browser.close();
-    },
-  };
 }
 
 async function handleSweetAlert(page) {
