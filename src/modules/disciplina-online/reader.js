@@ -272,6 +272,64 @@ export async function extractModuleAttachments(frameOrPage) {
 }
 
 /**
+ * Verifica se o módulo possui conteúdo substancial próprio além dos links de arquivos anexados.
+ */
+export async function hasSubstantialModuleContent(frameOrPage, attachments = []) {
+  if (!attachments || attachments.length === 0) {
+    return true;
+  }
+
+  const attachmentUrls = attachments.map((a) => a.url);
+  return frameOrPage
+    .evaluate((urls) => {
+      if (!document.body) return false;
+      const clone = document.body.cloneNode(true);
+      clone
+        .querySelectorAll(
+          'script, style, noscript, a[onclick*="print"], button[onclick*="print"], a:has(.fa-print), button:has(.fa-print), img[src*="print" i], img[src*="imprim" i]',
+        )
+        .forEach((n) => n.remove());
+
+      const extRegex = /\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|webp|txt|csv|rtf|zip|rar|7z|odt|ods|odp)(\?|#|$)/i;
+      const urlSet = new Set(urls);
+      clone.querySelectorAll('a[href]').forEach((a) => {
+        const href = (a.getAttribute('href') || '').trim();
+        let absHref = href;
+        try {
+          absHref = new URL(href, window.location.href).href;
+        } catch {
+          // Mantém href original
+        }
+        if (urlSet.has(absHref) || urlSet.has(href) || extRegex.test(href)) {
+          a.remove();
+        }
+      });
+
+      const rawText = (clone.innerText || clone.textContent || '')
+        .replace(/https?:\/\/\S+/gi, ' ')
+        .replace(/[\s()[\]{}.,;:!?\-–—_/\\|]+/g, ' ')
+        .trim();
+
+      if (rawText.length >= 40) {
+        return true;
+      }
+
+      const hasContentImage = Array.from(clone.querySelectorAll('img')).some((img) => {
+        const src = (img.getAttribute('src') || '').toLowerCase();
+        if (/(pdf|word|doc|excel|xls|ppt|loading|print|imprim|icon)/i.test(src)) {
+          return false;
+        }
+        const w = Number(img.getAttribute('width') || img.naturalWidth || 0);
+        const h = Number(img.getAttribute('height') || img.naturalHeight || 0);
+        return w >= 80 || h >= 80;
+      });
+
+      return hasContentImage;
+    }, attachmentUrls)
+    .catch(() => true);
+}
+
+/**
  * Verifica se a página ou frame /exercicio/lista/<id> possui exercícios imprimíveis.
  */
 export async function detectExerciseState(frameOrPage) {

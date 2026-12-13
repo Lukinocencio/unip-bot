@@ -5,6 +5,7 @@ import {
   extractOnlineDisciplines,
   extractDisciplineModules,
   extractModuleAttachments,
+  hasSubstantialModuleContent,
   waitForOnlineContentLoaded,
 } from './reader.js';
 import {
@@ -136,53 +137,67 @@ export async function runDisciplinaOnline({
       const moduleDir = path.join(outputDir, discKey, mod.folderName);
       const usedPaths = new Set();
 
-      // 1. CONTEUDO.pdf + descoberta do target carregado (iframe ou página direta)
       const contentPdfPath = path.join(moduleDir, 'CONTEUDO.pdf');
       usedPaths.add(contentPdfPath.toLowerCase());
-      summary.total += 1;
 
       let activeTarget = null;
       let viaIframe = false;
-
-      if (isExistingValidPdf(contentPdfPath)) {
-        summary.skippedExisting += 1;
-        logger.log(`[JÁ EXISTE] ${discKey}/${mod.folderName}/CONTEUDO.pdf`);
-      } else {
-        try {
-          await withRetry(async () => {
-            const resolved = await resolveModuleFrameOrNavigate(page, mod, contentTimeoutMs);
-            activeTarget = resolved.target;
-            viaIframe = resolved.viaIframe;
-            await captureModuleContentPdf({
-              target: activeTarget,
-              page,
-              context,
-              destPath: contentPdfPath,
-              renderHtmlToPdf,
-              contentTimeoutMs,
-            });
-          });
-          summary.downloaded += 1;
-          logger.log(`[BAIXADO] ${discKey}/${mod.folderName}/CONTEUDO.pdf -> ${contentPdfPath}`);
-        } catch (err) {
-          summary.failed += 1;
-          logger.error(`[FALHA] ${discKey}/${mod.folderName}/CONTEUDO.pdf: ${err.message}`);
-        }
-      }
-
-      // 2. Anexos do módulo (lê o conteúdo carregado se ainda não estiver pronto)
       let attachments = [];
+      let loadError = null;
+
       try {
-        if (!activeTarget) {
-          const resolved = await resolveModuleFrameOrNavigate(page, mod, contentTimeoutMs);
-          activeTarget = resolved.target;
-          viaIframe = resolved.viaIframe;
-        }
+        const resolved = await withRetry(() => resolveModuleFrameOrNavigate(page, mod, contentTimeoutMs));
+        activeTarget = resolved.target;
+        viaIframe = resolved.viaIframe;
         attachments = await extractModuleAttachments(activeTarget);
-      } catch {
-        attachments = [];
+      } catch (err) {
+        loadError = err;
       }
 
+      // 1. CONTEUDO.pdf (pula se o módulo contiver apenas links para anexos)
+      if (loadError) {
+        summary.total += 1;
+        summary.failed += 1;
+        logger.error(`[FALHA] ${discKey}/${mod.folderName}/CONTEUDO.pdf: ${loadError.message}`);
+      } else {
+        const shouldSaveContentPdf =
+          attachments.length === 0 || (await hasSubstantialModuleContent(activeTarget, attachments));
+
+        if (!shouldSaveContentPdf) {
+          logger.log(`[IGNORADO] ${discKey}/${mod.folderName}: módulo contém apenas anexos; pulando CONTEUDO.pdf.`);
+        } else {
+          summary.total += 1;
+          if (isExistingValidPdf(contentPdfPath)) {
+            summary.skippedExisting += 1;
+            logger.log(`[JÁ EXISTE] ${discKey}/${mod.folderName}/CONTEUDO.pdf`);
+          } else {
+            try {
+              await withRetry(async () => {
+                if (!activeTarget) {
+                  const resolved = await resolveModuleFrameOrNavigate(page, mod, contentTimeoutMs);
+                  activeTarget = resolved.target;
+                  viaIframe = resolved.viaIframe;
+                }
+                await captureModuleContentPdf({
+                  target: activeTarget,
+                  page,
+                  context,
+                  destPath: contentPdfPath,
+                  renderHtmlToPdf,
+                  contentTimeoutMs,
+                });
+              });
+              summary.downloaded += 1;
+              logger.log(`[BAIXADO] ${discKey}/${mod.folderName}/CONTEUDO.pdf -> ${contentPdfPath}`);
+            } catch (err) {
+              summary.failed += 1;
+              logger.error(`[FALHA] ${discKey}/${mod.folderName}/CONTEUDO.pdf: ${err.message}`);
+            }
+          }
+        }
+      }
+
+      // 2. Anexos do módulo
       for (const attachment of attachments) {
         summary.total += 1;
         try {
