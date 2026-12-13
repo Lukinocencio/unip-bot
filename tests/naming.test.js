@@ -12,6 +12,7 @@ import {
   isExistingValidPdf,
   isExistingValidFile,
   resolveUniqueFilePath,
+  resolveVersionedPdfPath,
   resolveRowTarget,
 } from '../src/naming.js';
 
@@ -158,4 +159,38 @@ test('resolveUniqueFilePath gera nomes únicos e detecta arquivo válido existen
   const r3 = resolveUniqueFilePath(tmpDir, 'lista 01.docx', used);
   assert.equal(r3.fileName, 'LISTA_01_3.docx');
   assert.equal(r3.alreadyExists, false);
+});
+
+test('resolveVersionedPdfPath versiona por data e semestre sem sobrescrever existentes', () => {
+  const dir = 'C:\\Desktop\\Documentos Secretaria UNIP';
+  const fixedDate = new Date(2026, 11, 13, 15, 30, 0);
+  const existing = new Set([
+    path.join(dir, 'ATESTADO_DE_MATRICULA_08_2026-12-13.pdf'),
+    path.join(dir, 'ATESTADO_DE_MATRICULA_08_2026-12-13_2.pdf'),
+  ]);
+
+  const p1 = resolveVersionedPdfPath(dir, ['ATESTADO DE MATRICULA', '08'], {
+    date: fixedDate,
+    existsFn: () => false,
+  });
+  assert.equal(p1.fileName, 'ATESTADO_DE_MATRICULA_08_2026-12-13.pdf');
+  assert.equal(p1.filePath, path.join(dir, 'ATESTADO_DE_MATRICULA_08_2026-12-13.pdf'));
+
+  const pNoSem = resolveVersionedPdfPath(dir, ['ATESTADO DE MATRICULA', ''], {
+    date: fixedDate,
+    existsFn: () => false,
+  });
+  assert.equal(pNoSem.fileName, 'ATESTADO_DE_MATRICULA_2026-12-13.pdf');
+
+  const pContrato = resolveVersionedPdfPath(dir, ['CONTRATO', '2023/1', '1000001'], {
+    date: fixedDate,
+    existsFn: () => false,
+  });
+  assert.equal(pContrato.fileName, 'CONTRATO_2023_1_1000001_2026-12-13.pdf');
+
+  const pVersionado = resolveVersionedPdfPath(dir, ['ATESTADO DE MATRICULA', '08'], {
+    date: fixedDate,
+    existsFn: (p) => existing.has(p),
+  });
+  assert.equal(pVersionado.fileName, 'ATESTADO_DE_MATRICULA_08_2026-12-13_3.pdf');
 });

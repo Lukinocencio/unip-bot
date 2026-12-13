@@ -12,6 +12,9 @@ import {
   UNIP_ONLINE_LISTA_URL,
   UNIP_AVA_SSO_URL,
   UNIP_AVA_COURSES_URL,
+  UNIP_SECRETARIA_SSO_URL,
+  UNIP_SECRETARIA_HOME_URL,
+  UNIP_SECRETARIA_CONTRATOS_URL,
   ensurePortalPage,
   openUnipSession,
   resolveDesktopOutputDir,
@@ -22,6 +25,8 @@ import { isDisciplinaOnlineReady } from './modules/disciplina-online/reader.js';
 import { runDisciplinaOnline } from './modules/disciplina-online/runner.js';
 import { isAvaCoursesReady } from './modules/ava/reader.js';
 import { runAva } from './modules/ava/runner.js';
+import { isSecretariaReady } from './modules/documentos-secretaria/reader.js';
+import { runDocumentosSecretaria } from './modules/documentos-secretaria/runner.js';
 
 const SUPPORTED_BROWSER_IDS = new Set([
   ...BROWSER_CATALOG.map((b) => b.id),
@@ -49,6 +54,11 @@ export const COMMAND_CATALOG = [
     label: 'Disciplina On-line + AVA (ambos na mesma sessão)',
     aliases: ['ambos', 'todos', 'ed'],
   },
+  {
+    id: 'documentos-secretaria',
+    label: 'Documentos da Secretaria (Atestado, Histórico e Contratos)',
+    aliases: ['secretaria', 'documentos', 'atestado', 'historico', 'contratos'],
+  },
 ];
 
 function printHelp() {
@@ -61,6 +71,7 @@ Comandos:
   disciplina-online            Baixa conteúdos, anexos e exercícios do Disciplina On-line
   ava                          Baixa Livros-Texto e Slides de Aula do AVA (Blackboard)
   estudos-disciplinares        Executa disciplina-online e ava em sequência na mesma sessão
+  documentos-secretaria        Baixa Atestado de Matrícula, Histórico Escolar Simples e Contratos (2ª via)
 
 Opções:
   --out <caminho>              Define pasta de saída personalizada
@@ -191,6 +202,13 @@ export function formatCommandLinks(command) {
       `Link SSO (AVA / UNIP Digital): ${UNIP_AVA_SSO_URL}`,
     ];
   }
+  if (command === 'documentos-secretaria') {
+    return [
+      `Link SSO (Secretaria On-line): ${UNIP_SECRETARIA_SSO_URL}`,
+      `Link direto (Início)          : ${UNIP_SECRETARIA_HOME_URL}`,
+      `Link direto (Contratos 2ª via): ${UNIP_SECRETARIA_CONTRATOS_URL}`,
+    ];
+  }
   return [];
 }
 
@@ -213,6 +231,9 @@ export function resolveCommandOutputDirs(command, customOut, resolveDesktopFn = 
         ? path.join(customOut, 'AVA UNIP')
         : resolveDesktopFn({ folderName: 'AVA UNIP' }),
     };
+  }
+  if (command === 'documentos-secretaria') {
+    return { secretariaDir: customOut || resolveDesktopFn({ folderName: 'Documentos Secretaria UNIP' }) };
   }
   return {};
 }
@@ -290,7 +311,7 @@ async function main() {
     command = await promptCommandSelection();
   }
 
-  if (!['planos-ensino', 'disciplina-online', 'ava', 'estudos-disciplinares'].includes(command)) {
+  if (!['planos-ensino', 'disciplina-online', 'ava', 'estudos-disciplinares', 'documentos-secretaria'].includes(command)) {
     console.error(`Comando desconhecido: "${command}". Use --help para ver os comandos disponíveis.`);
     process.exitCode = 1;
     return;
@@ -426,6 +447,32 @@ async function main() {
         logger: console,
       });
       printSummary('Resumo (AVA / Blackboard)', avaSummary, dirs.avaDir);
+      return;
+    }
+
+    if (command === 'documentos-secretaria') {
+      console.log('Iniciando coleta de Documentos da Secretaria On-line da UNIP...');
+      console.log(`Pasta de destino: ${dirs.secretariaDir}`);
+
+      session = await openUnipSession({
+        userDataDir,
+        ssoUrl: UNIP_SECRETARIA_SSO_URL,
+        isPageReady: isSecretariaReady,
+        shortcutUrl: UNIP_SECRETARIA_SSO_URL,
+        portalLabel: 'Secretaria On-line',
+        headless,
+        browser: chosenBrowser.id,
+        logger: console,
+      });
+
+      const summary = await runDocumentosSecretaria({
+        page: session.page,
+        context: session.context,
+        outputDir: dirs.secretariaDir,
+        renderHtmlToPdf: renderer.renderHtmlToPdf,
+        logger: console,
+      });
+      printSummary('Resumo da Execução (Documentos da Secretaria)', summary, dirs.secretariaDir);
     }
   } finally {
     if (renderer) {

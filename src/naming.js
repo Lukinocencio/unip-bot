@@ -210,3 +210,35 @@ export function resolveUniqueFilePath(dirPath, rawFileName, usedPathsSet = new S
     alreadyExists: isExistingValidFile(candidatePath),
   };
 }
+
+/**
+ * Resolve caminho de PDF versionado por data (AAAA-MM-DD) e partes opcionais, sem sobrescrever existentes.
+ */
+export function resolveVersionedPdfPath(
+  dirPath,
+  parts,
+  { date = new Date(), existsFn = (p) => fs.existsSync(p) } = {},
+) {
+  const year = String(date.getFullYear());
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  const dateStamp = `${year}-${month}-${day}`;
+
+  const cleanParts = (Array.isArray(parts) ? parts : [parts])
+    .map((p) => sanitizeSegment(p))
+    .filter(Boolean);
+
+  const baseStem = [...cleanParts, dateStamp].filter(Boolean).join('_') || `DOCUMENTO_${dateStamp}`;
+
+  let fileName = `${baseStem}.pdf`;
+  let filePath = path.join(dirPath, fileName);
+  let counter = 2;
+
+  while (existsFn(filePath)) {
+    fileName = `${baseStem}_${counter}.pdf`;
+    filePath = path.join(dirPath, fileName);
+    counter += 1;
+  }
+
+  return { fileName, filePath };
+}

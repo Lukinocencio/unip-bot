@@ -8,7 +8,8 @@
   - `src/modules/planos-ensino/`: leitor de tabela (`table-reader.js`), capturador de PDF (`pdf-capturer.js`) e orquestrador (`runner.js`).
   - `src/modules/disciplina-online/`: leitor (`reader.js`), capturador de conteúdos/anexos/exercícios (`capturer.js`) e orquestrador (`runner.js`).
   - `src/modules/ava/`: leitor de cursos/unidades Blackboard (`reader.js`) e orquestrador (`runner.js`).
-  - `src/cli.js`: roteador de comandos CLI (`planos-ensino`, `disciplina-online`, `ava`, `estudos-disciplinares`).
+  - `src/modules/documentos-secretaria/`: leitor (`reader.js`) e orquestrador de Atestado de Matrícula, Histórico Escolar Simples e Contratos (`runner.js`).
+  - `src/cli.js`: roteador de comandos CLI (`planos-ensino`, `disciplina-online`, `ava`, `estudos-disciplinares`, `documentos-secretaria`).
 
 ## Filosofia Ponytail (YAGNI)
 - Única dependência externa permitida: `playwright-core` (reaproveitando Brave Browser, Google Chrome ou Microsoft Edge locais).

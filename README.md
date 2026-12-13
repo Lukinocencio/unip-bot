@@ -87,6 +87,7 @@ node src/cli.js --help
 | `disciplina-online` | Baixa conteúdos (`CONTEUDO.pdf`), anexos (`.docx`, `.pdf`, `.jpg`, `.txt`, etc.) e exercícios (`EXERCICIOS.pdf` em *Impressão normal*) do `online.unip.br`. |
 | `ava` | Baixa Livros-Texto e Slides de Aula por unidade no AVA / Blackboard (`ava.ead.unip.br`). |
 | `estudos-disciplinares` | Executa `disciplina-online` e `ava` em sequência na mesma sessão autenticada. |
+| `documentos-secretaria` | Baixa Atestado de Matrícula, Histórico Escolar Simples e Contratos (2ª via) versionados por data e semestre. |
 | `--out <caminho>` | Define uma pasta de destino personalizada em vez da Área de Trabalho. |
 | `--browser <navegador>` | Escolhe diretamente o navegador (`brave`, `chrome`, `edge`, `vivaldi`, `opera`, `opera-gx` ou `chromium`). |
 | `--list-browsers` | Lista todos os navegadores compatíveis encontrados instalados na máquina. |
@@ -110,6 +111,7 @@ node src/cli.js planos-ensino --out "C:\Estudos\UNIP"
 node src/cli.js disciplina-online --browser brave
 node src/cli.js ava --browser brave
 node src/cli.js estudos-disciplinares --browser brave
+node src/cli.js documentos-secretaria --browser brave
 ```
 
 ### Passo a passo na primeira execução

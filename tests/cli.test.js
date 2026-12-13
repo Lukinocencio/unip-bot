@@ -50,10 +50,20 @@ test('parseArgs interpreta os 4 comandos, commandExplicit e flags da CLI correta
     headless: false,
     help: false,
   });
+
+  assert.deepEqual(parseArgs(['documentos-secretaria', '--browser', 'brave']), {
+    command: 'documentos-secretaria',
+    commandExplicit: true,
+    outputDir: '',
+    browser: 'brave',
+    listBrowsers: false,
+    headless: false,
+    help: false,
+  });
 });
 
 test('promptCommandSelection exibe menu em pt-BR, aceita Enter, número, atalho e repete em inválido', async () => {
-  assert.equal(COMMAND_CATALOG.length, 4);
+  assert.equal(COMMAND_CATALOG.length, 5);
 
   const logs = [];
   const logger = { log: (m) => logs.push(String(m)) };
@@ -62,9 +72,11 @@ test('promptCommandSelection exibe menu em pt-BR, aceita Enter, número, atalho 
   assert.equal(await promptCommandSelection({ askFn: async () => '2', logger }), 'disciplina-online');
   assert.equal(await promptCommandSelection({ askFn: async () => '3', logger }), 'ava');
   assert.equal(await promptCommandSelection({ askFn: async () => '4', logger }), 'estudos-disciplinares');
+  assert.equal(await promptCommandSelection({ askFn: async () => '5', logger }), 'documentos-secretaria');
   assert.equal(await promptCommandSelection({ askFn: async () => 'ava', logger }), 'ava');
   assert.equal(await promptCommandSelection({ askFn: async () => 'online', logger }), 'disciplina-online');
   assert.equal(await promptCommandSelection({ askFn: async () => 'todos', logger }), 'estudos-disciplinares');
+  assert.equal(await promptCommandSelection({ askFn: async () => 'secretaria', logger }), 'documentos-secretaria');
 
   const answers = ['9', 'xyz', '2'];
   const picked = await promptCommandSelection({
@@ -72,7 +84,7 @@ test('promptCommandSelection exibe menu em pt-BR, aceita Enter, número, atalho 
     logger,
   });
   assert.equal(picked, 'disciplina-online');
-  assert.ok(logs.some((m) => m.includes('Opção inválida. Digite um número de 1 a 4.')));
+  assert.ok(logs.some((m) => m.includes('Opção inválida. Digite um número de 1 a 5.')));
 });
 
 test('formatCommandLinks retorna os links corretos para cada comando escolhido', () => {
@@ -90,6 +102,10 @@ test('formatCommandLinks retorna os links corretos para cada comando escolhido',
   const ambos = formatCommandLinks('estudos-disciplinares').join('\n');
   assert.match(ambos, /sistemas\/acesso\/138/);
   assert.match(ambos, /sistemas\/acesso\/145/);
+
+  const sec = formatCommandLinks('documentos-secretaria').join('\n');
+  assert.match(sec, /sistemas\/acesso\/142/);
+  assert.match(sec, /ReimpressaoContrato/);
 });
 
 test('resolveCommandOutputDirs resolve pastas padrão na Área de Trabalho e --out personalizado', () => {
@@ -112,6 +128,10 @@ test('resolveCommandOutputDirs resolve pastas padrão na Área de Trabalho e --o
     avaDir: path.join('C:\\Desktop', 'AVA UNIP'),
   });
 
+  assert.deepEqual(resolveCommandOutputDirs('documentos-secretaria', '', fakeDesktop), {
+    secretariaDir: path.join('C:\\Desktop', 'Documentos Secretaria UNIP'),
+  });
+
   assert.deepEqual(resolveCommandOutputDirs('ava', 'C:\\Temp\\UNIP', fakeDesktop), {
     avaDir: 'C:\\Temp\\UNIP',
   });
@@ -132,6 +152,7 @@ test('CLI exibe ajuda completa em pt-BR com todos os comandos e rejeita comando 
   assert.match(helpOut, /disciplina-online/);
   assert.match(helpOut, /\bava\b/);
   assert.match(helpOut, /estudos-disciplinares/);
+  assert.match(helpOut, /documentos-secretaria/);
   assert.doesNotMatch(helpOut, /skipped_existing|no_exercises/);
 
   let exitStatus = 0;

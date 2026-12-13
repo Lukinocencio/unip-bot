@@ -14,6 +14,10 @@ export const UNIP_ONLINE_LISTA_URL = 'https://online.unip.br/disciplina/lista';
 export const UNIP_AVA_SSO_URL = 'https://unip.br/aluno/central/sistemas/acesso/145';
 export const UNIP_AVA_COURSES_URL =
   'https://ava.ead.unip.br/webapps/portal/execute/tabs/tabAction?tab_tab_group_id=_25_1';
+export const UNIP_SECRETARIA_SSO_URL = 'https://unip.br/aluno/central/sistemas/acesso/142';
+export const UNIP_SECRETARIA_HOME_URL = 'https://sec2.unip.br/NovaSecretaria/Home/Inicio';
+export const UNIP_SECRETARIA_CONTRATOS_URL =
+  'https://sec2.unip.br/NovaSecretaria/ReimpressaoContrato/ReimpressaoContrato';
 
 /**
  * Descobre a Área de Trabalho real do Windows (incluindo OneDrive) e anexa a pasta de destino.
