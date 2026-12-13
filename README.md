@@ -179,6 +179,23 @@ Para **Disciplina On-line**, **AVA / Blackboard** e **Documentos da Secretaria**
 
 ---
 
+## Notas Técnicas para Futuros Desenvolvimentos
+
+Detalhes críticos dos portais da UNIP descobertos em produção para orientar futuras manutenções:
+
+- **Transição SSO e Central do Aluno:** O cookie da Central (`https://unip.br/aluno/central/sistemas`) é efêmero. As rotas SSO reais são `/aluno/central/sistemas/acesso/138` (`online.unip.br`), `/145` (`ava.ead.unip.br`) e `/142` (`sec2.unip.br/NovaSecretaria/Home/Inicio`). Em `ensurePortalPage`, o disparo da URL pós-SSO só deve ocorrer após sair da Central do Aluno para evitar corrida entre redirecionamentos.
+- **Disciplina On-line (`online.unip.br`):**
+  - `/disciplina/lista` separa `#caixa-online ul.online-lista` e `#caixa-presencial ul.presencial-lista` (inclui *Auto-Avaliação*, `DP/AD` e `ED`); itens `.disciplina-sem-conteudo` e atalhos `.Ava` devem ser ignorados.
+  - A página `/disciplina/detalhes/<id>` alterna painéis com CSS (`left: -555px`), portanto os módulos e anexos são lidos diretamente nos endpoints/iframe `#ifrm-conteudo` (`/conteudo/detalhes/<id>` e `/exercicio/lista/<id>`), aguardando o desaparecimento de `CARREGANDO O CONTEÚDO.`.
+  - Módulos cujos únicos elementos são links para anexos externos (sem texto didático próprio) pulam `CONTEUDO.pdf`, evitando gerar PDFs redundantes só de links; qualquer HTML de tela de login (`<input type="password">` ou *"Acesso ao sistema do aluno"*) é explicitamente rejeitado.
+- **AVA / Blackboard (`ava.ead.unip.br`):** O SSO cai inicialmente na aba `tab_tab_group_id=_49_1` (`UNIP_RESPONSIVA`); a listagem de cursos fica em `tab_tab_group_id=_25_1` carregada via AJAX (`MINHAS DISCIPLINAS`, excluindo `MINHAS COMUNIDADES` / `type=Organization`). Dentro de `listContent.jsp`, a coleta lê itens inline e subpastas `listContent.jsp` das unidades, ignorando `VIDEOAULA` e `QUESTIONÁRIO`.
+- **Secretaria On-line (`sec2.unip.br/NovaSecretaria/`):**
+  - O navbar possui **SOLICITAÇÃO DE SERVIÇOS** (`#solicitacaoServicoDp`) antes de **INFORMAÇÕES ACADÊMICAS** (`#informacoesAcademicasDp`). A busca de `Atestado de Matrícula` (`#AtestadoMatricula`), `Histórico Escolar p/ Simples Conferência` (`#HistoricoEscolar`) e `Contratos (2ª via)` (`ReimpressaoContrato`) deve sempre restringir-se a `#informacoesAcademicasDp` e bloquear qualquer link contendo `SolicitacaoServicos`.
+  - Na tela `ReimpressaoContrato`, a tabela `#tableReimpressao` dispara `AbrirSegundaViaContrato(...)` via `onclick` no `<tr>` e o servidor IIS fecha respostas PDF `Transfer-Encoding: chunked` sem o chunk final `0\r\n\r\n` — já tratado em `downloadAuthenticatedUrl` / `captureRowPdf` via validação `%PDF-` … `%%EOF`.
+- **Cookies escopados no redirect:** `downloadAuthenticatedUrl` recalcula `context.cookies(url)` a cada salto `3xx`, nunca enviando cookies da UNIP para origens externas.
+
+---
+
 ## Testes Automatizados
 
 O projeto conta com uma suíte de testes unitários e de integração escrita com os módulos nativos `node:test` e `node:assert/strict`, utilizando servidores `node:http` efêmeros e navegador headless para simular os fluxos reais do portal sem depender de acesso externo.
