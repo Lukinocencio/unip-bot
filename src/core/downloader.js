@@ -294,7 +294,7 @@ export function createHtmlPdfRenderer(options = {}) {
   }
 
   return {
-    async renderHtmlToPdf(html, baseUrl, storageState) {
+    async renderHtmlToPdf(html, baseUrl, storageState, pdfOptions = {}) {
       const browser = await getBrowser();
       const context = await browser.newContext(storageState ? { storageState } : {});
       try {
@@ -306,7 +306,7 @@ export function createHtmlPdfRenderer(options = {}) {
         } catch {
           await page.setContent(htmlWithBase, { waitUntil: 'load', timeout: 8000 });
         }
-        return await page.pdf({ format: 'A4', printBackground: true });
+        return await page.pdf({ format: 'A4', printBackground: true, ...pdfOptions });
       } finally {
         await context.close();
       }

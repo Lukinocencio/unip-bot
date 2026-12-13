@@ -14,16 +14,24 @@ export async function assertAuthenticatedHtmlResponse(frameOrPage, response, con
   if (response && response.status() >= 400) {
     throw new Error(`Erro HTTP ${response.status()} ao carregar ${contextLabel}.`);
   }
-  const hasLoginForm = await frameOrPage
-    .evaluate(() =>
-      Array.from(document.querySelectorAll('input[type="password"]')).some((el) => {
-        const s = window.getComputedStyle(el);
-        const r = el.getBoundingClientRect();
-        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
-      }),
-    )
+  const pageUrl = typeof frameOrPage.url === 'function' ? frameOrPage.url() : '';
+  if (/\/login\b/i.test(pageUrl)) {
+    throw new Error(`Sessão expirada (redirecionado para login) ao carregar ${contextLabel}.`);
+  }
+  const isLoginScreen = await frameOrPage
+    .evaluate(() => {
+      if (document.querySelector('input[type="password"]')) {
+        return true;
+      }
+      const text = (document.body?.innerText || '').replace(/\s+/g, ' ');
+      return (
+        /acesso\s+ao\s+sistema\s+do\s+aluno/i.test(text) &&
+        /matr[ií]cula/i.test(text) &&
+        /senha/i.test(text)
+      );
+    })
     .catch(() => false);
-  if (hasLoginForm) {
+  if (isLoginScreen) {
     throw new Error(`Sessão expirada (tela de login) ao carregar ${contextLabel}.`);
   }
 }
@@ -61,7 +69,7 @@ export async function serializeCleanHtmlSnapshot(frameOrPage) {
     clone.querySelectorAll('script, noscript, [data-unip-hidden="1"]').forEach((n) => n.remove());
     clone
       .querySelectorAll(
-        '[id*="carregando" i], [class*="carregando" i], [id*="loading" i], [class*="loading" i], img[src*="loading" i]',
+        'a[onclick*="print"], button[onclick*="print"], a:has(.fa-print), button:has(.fa-print), img[src*="print" i], img[src*="imprim" i], [id*="carregando" i], [class*="carregando" i], [id*="loading" i], [class*="loading" i], img[src*="loading" i]',
       )
       .forEach((n) => n.remove());
 
@@ -77,16 +85,66 @@ export async function serializeCleanHtmlSnapshot(frameOrPage) {
       }
     });
 
+    const pdfStyle = document.createElement('style');
+    pdfStyle.setAttribute('data-unip-pdf-style', '1');
+    pdfStyle.textContent = `
+      @page { size: A4; margin: 15mm; }
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow: visible !important;
+        box-sizing: border-box !important;
+      }
+      * {
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+        overflow-wrap: break-word !important;
+        word-wrap: break-word !important;
+      }
+      img, svg, canvas, table {
+        height: auto !important;
+      }
+      pre, code {
+        white-space: pre-wrap !important;
+      }
+      p, li, tr, blockquote, img {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      h1, h2, h3, h4, h5, h6 {
+        break-after: avoid;
+        page-break-after: avoid;
+        break-inside: avoid;
+      }
+      a[href]::after {
+        content: none !important;
+      }
+    `;
+    const head = clone.querySelector('head') || clone.insertBefore(document.createElement('head'), clone.firstChild);
+    head.appendChild(pdfStyle);
+
     return `<!doctype html>\n${clone.outerHTML}`;
   });
 }
 
+const DEFAULT_PDF_OPTIONS = {
+  format: 'A4',
+  printBackground: true,
+  margin: { top: '15mm', right: '15mm', bottom: '15mm', left: '15mm' },
+};
+
 async function renderPageHtmlToPdf({ target, page, context, destPath, renderHtmlToPdf, contentTimeoutMs = 20000 }) {
   const activeTarget = target || page;
+  await assertAuthenticatedHtmlResponse(activeTarget, null, 'conteúdo para PDF');
   await waitForOnlineContentLoaded(activeTarget, { timeoutMs: contentTimeoutMs });
   const html = await serializeCleanHtmlSnapshot(activeTarget);
+  if (/<input[^>]+type=["']?password/i.test(html) || (/acesso\s+ao\s+sistema\s+do\s+aluno/i.test(html) && /matr[ií]cula/i.test(html) && /senha/i.test(html))) {
+    throw new Error('Sessão expirada (tela de login detectada no HTML) ao gerar PDF.');
+  }
   const storageState = await context.storageState();
-  const pdfBuffer = await renderHtmlToPdf(html, activeTarget.url(), storageState);
+  const pdfBuffer = await renderHtmlToPdf(html, activeTarget.url(), storageState, DEFAULT_PDF_OPTIONS);
   writeFileAtomically(destPath, pdfBuffer, { requirePdf: true });
 }
 

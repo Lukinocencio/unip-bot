@@ -283,7 +283,7 @@ test('runDisciplinaOnline falha em HTTP 500 de conteúdo/exercício e não grava
     }
     if (req.url === '/conteudo/detalhes/11') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<html><body><h4>Módulo 1</h4><a href="/arquivos/login-fake.docx">Doc</a></body></html>');
+      res.end('<html><body><h4>Módulo 1</h4><p>Texto real de aula sobre estruturas e algoritmos para validar geração de PDF.</p><a href="/arquivos/login-fake.docx">Doc</a></body></html>');
       return;
     }
     if (req.url === '/arquivos/login-fake.docx') {
@@ -562,5 +562,136 @@ test('runDisciplinaOnline sai de /disciplina/detalhes/6300 para /disciplina/list
     await renderer.close();
     await browser.close();
     await new Promise((resolve) => iframeServer.close(resolve));
+  }
+});
+
+test('runDisciplinaOnline pula CONTEUDO.pdf quando módulo só tem links de anexos, aplica margens A4 sem impressora e bloqueia tela de login', async () => {
+  const samplePdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
+  const capturedPdfCalls = [];
+
+  const server = http.createServer((req, res) => {
+    if (req.url === '/disciplina/lista') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<div id="caixa-online"><a href="/disciplina/detalhes/6300">J01B - PESQUISA OPERACIONAL</a></div>');
+      return;
+    }
+    if (req.url === '/disciplina/detalhes/6300') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <div id="topo-mig-caminho"><u>J01B - PESQUISA OPERACIONAL</u></div>
+        <ul id="lista-conteudos">
+          <li><a class="titulo" href="/conteudo/detalhes/700">Módulo 0 - Só Anexos</a></li>
+          <li><a class="titulo" href="/conteudo/detalhes/701">Módulo I - Texto Longo</a></li>
+          <li><a class="titulo" href="/conteudo/detalhes/702">Módulo II - Login Expirado</a></li>
+        </ul>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/700') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <a href="#" onclick="window.print(); return false;" title="Imprimir"><i class="fa fa-print"></i></a>
+        <p><a href="/img_ead_dp/87105.pdf"><img src="/pdf.png" alt="PDF"></a></p>
+        <p><a href="/img_ead_dp/87106.pdf"><img src="/pdf.png" alt="PDF"></a></p>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/701') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><head><meta charset="utf-8"></head><body>
+        <a href="#" onclick="window.print(); return false;" title="Imprimir"><i class="fa fa-print"></i></a>
+        <div class="texto-aula">
+          <h4>I - EMENTA</h4>
+          <p>Apresentar ao aluno uma visão geral sobre os principais conceitos da pesquisa operacional com enfoque científico para tomada de decisões e modelagem matemática.</p>
+        </div>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/conteudo/detalhes/702') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <h2>Acesso ao sistema do aluno</h2>
+        <label>Instituto:</label><select><option>UNIP</option></select>
+        <label>Matrícula:</label><input type="text" name="matricula">
+        <label>Senha:</label><input type="password" name="senha" style="width:0;height:0;border:0;padding:0">
+        <button type="submit">Entrar</button>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/exercicio/lista/700' || req.url === '/exercicio/lista/701' || req.url === '/exercicio/lista/702') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body>Não há exercício</body></html>');
+      return;
+    }
+    if (req.url === '/img_ead_dp/87105.pdf' || req.url === '/img_ead_dp/87106.pdf') {
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': samplePdf.length });
+      res.end(samplePdf);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-online-3bugs-'));
+  const browser = await launchBrowser();
+  const renderer = createHtmlPdfRenderer();
+  const logs = [];
+
+  try {
+    const context = await browser.newContext({ acceptDownloads: true });
+    await installPrintBlocker(context);
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${port}/disciplina/lista`);
+
+    const summary = await runDisciplinaOnline({
+      page,
+      context,
+      outputDir,
+      renderHtmlToPdf: async (html, url, storageState, pdfOptions) => {
+        capturedPdfCalls.push({ html, url, pdfOptions });
+        return renderer.renderHtmlToPdf(html, url, storageState, pdfOptions);
+      },
+      logger: {
+        log: (m) => logs.push(String(m)),
+        warn: (m) => logs.push(String(m)),
+        error: (m) => logs.push(String(m)),
+      },
+      delayMs: 0,
+    });
+
+    const mod0Dir = path.join(outputDir, 'PESQUISA_OPERACIONAL_J01B', '01_MÓDULO_0_SÓ_ANEXOS');
+    const mod1Dir = path.join(outputDir, 'PESQUISA_OPERACIONAL_J01B', '02_MÓDULO_I_TEXTO_LONGO');
+    const mod2Dir = path.join(outputDir, 'PESQUISA_OPERACIONAL_J01B', '03_MÓDULO_II_LOGIN_EXPIRADO');
+
+    // Bug 1: módulo só de anexos não gera CONTEUDO.pdf, baixa os 2 PDFs
+    assert.equal(fs.existsSync(path.join(mod0Dir, 'CONTEUDO.pdf')), false);
+    assert.equal(isExistingValidPdf(path.join(mod0Dir, '87105.pdf')), true);
+    assert.equal(isExistingValidPdf(path.join(mod0Dir, '87106.pdf')), true);
+
+    // Bug 2: margens A4 15mm, CSS anti-corte e sem ícone de impressora
+    assert.equal(isExistingValidPdf(path.join(mod1Dir, 'CONTEUDO.pdf')), true);
+    assert.equal(capturedPdfCalls.length, 1);
+    assert.deepEqual(capturedPdfCalls[0].pdfOptions?.margin, {
+      top: '15mm',
+      right: '15mm',
+      bottom: '15mm',
+      left: '15mm',
+    });
+    assert.match(capturedPdfCalls[0].html, /@page\s*\{[^}]*15mm/);
+    assert.match(capturedPdfCalls[0].html, /overflow-wrap:\s*break-word/);
+    assert.match(capturedPdfCalls[0].html, /break-inside:\s*avoid/);
+    assert.match(capturedPdfCalls[0].html, /a\[href\]::after\s*\{\s*content:\s*none/i);
+    assert.doesNotMatch(capturedPdfCalls[0].html, /fa-print|window\.print/i);
+
+    // Bug 3: tela de login nunca gera CONTEUDO.pdf e conta em failed
+    assert.equal(fs.existsSync(path.join(mod2Dir, 'CONTEUDO.pdf')), false);
+    assert.equal(summary.downloaded, 3);
+    assert.equal(summary.failed, 1);
+  } finally {
+    await renderer.close();
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
   }
 });
