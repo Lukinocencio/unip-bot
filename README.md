@@ -1,22 +1,20 @@
 # unip-bot
 
-O **unip-bot** é uma ferramenta de linha de comando (CLI) desenvolvida em Node.js com `playwright-core` para automatizar o download de **Planos de Ensino**, materiais do **Disciplina On-line** (conteúdos, anexos e exercícios) e apostilas/slides do **AVA / Blackboard** da UNIP. Os documentos são salvos e organizados automaticamente em pastas na Área de Trabalho do Windows com retomada idempotente.
+O **unip-bot** é uma ferramenta de linha de comando (CLI) desenvolvida em Node.js com `playwright-core` para automatizar o download de **Planos de Ensino**, materiais do **Disciplina On-line** (e *Disciplinas Presenciais - Auto-Avaliação*), apostilas/slides do **AVA / Blackboard** e **Documentos da Secretaria** (**Atestado de Matrícula**, **Histórico Escolar Simples** e **Contratos 2ª via**) da UNIP. Os documentos são salvos e organizados automaticamente em pastas na Área de Trabalho do Windows com retomada idempotente e versionamento seguro.
 
-O projeto foi estruturado de forma modular para permitir que a mesma base de autenticação e sessão seja reutilizada em uma etapa futura (Fase 2) para o download de apostilas de **Estudos Disciplinares**.
+O projeto possui arquitetura modular reaproveitando a mesma base de navegador local, sessão persistente (`.auth-profile/`) e motor de captura/download para todos os portais da UNIP.
 
 ---
 
 ## Principais Recursos
 
-- **Login manual assistido com sessão persistente:** Na primeira execução, o bot abre o navegador para que você faça o login manualmente no portal da UNIP, sem precisar informar ou armazenar sua matrícula e senha em arquivos. Os cookies de sessão ficam salvos localmente na pasta `.auth-profile/`, evitando novos logins nas execuções seguintes enquanto a sessão permanecer válida.
-- **Varredura completa com paginação (`DataTables 1.9.4`):** O leitor de tabela percorre automaticamente todas as páginas do Conteúdo Programático, identificando as colunas dinamicamente e encerrando apenas quando a última página é alcançada.
-- **Captura inteligente de diferentes formatos de resposta:** Ao acionar o ícone de impressão de cada disciplina, o bot trata automaticamente os quatro cenários possíveis do portal:
-  1. Resposta HTTP direta em PDF (`application/pdf`).
-  2. Download automático de arquivo (`Content-Disposition: attachment`).
-  3. Documento embutido em página (`<embed>`, `<iframe>` ou `<object>`).
-  4. Página HTML de impressão (onde o diálogo nativo `window.print()` é neutralizado e o conteúdo autenticado é convertido silenciosamente para PDF em formato A4).
-- **Tratamento de disciplinas sem plano disponível:** Quando o portal exibe um alerta modal (`SweetAlert2`) informando que determinada disciplina não possui plano cadastrado, o bot registra o motivo no terminal, fecha o alerta e segue normalmente para a próxima linha, sem interromper o lote.
-- **Retomada idempotente e proteção contra sobrescrita:** Antes de baixar cada arquivo, o bot verifica se o PDF já existe em disco e se possui cabeçalho válido (`%PDF-`). Arquivos já baixados são pulados; arquivos corrompidos ou com `0` bytes são baixados novamente. Caso o mesmo código de disciplina apareça mais de uma vez na tabela com faixas de validade distintas, o bot preserva o primeiro arquivo e salva os demais com o sufixo da validade sanitizada.
+- **Menu interativo e múltiplos módulos na CLI:** Ao iniciar `npm.cmd start`, você escolhe qual módulo executar (**Planos de Ensino**, **Disciplina On-line**, **AVA / Blackboard**, ambos em sequência ou **Documentos da Secretaria**) e qual navegador Chromium local utilizar, com atalho `c`/`copiar` para o link direto do módulo escolhido.
+- **Login manual assistido com sessão persistente e SSO multi-portal:** Na primeira execução, o bot abre o navegador para que você faça o login manualmente no portal da UNIP, sem precisar informar ou armazenar sua matrícula e senha em arquivos. Os cookies de sessão ficam salvos localmente na pasta `.auth-profile/`, e o bot realiza a transição SSO automática entre a Central do Aluno, Secretaria On-line, Disciplina On-line e AVA/Blackboard.
+- **Planos de Ensino (`DataTables 1.9.4`):** O leitor de tabela percorre automaticamente todas as páginas do Conteúdo Programático, tratando respostas PDF diretas, downloads via `Content-Disposition`, visualizadores embutidos, HTML de impressão convertido para PDF A4 e modais `SweetAlert2` de planos indisponíveis.
+- **Disciplina On-line e Presenciais (Auto-Avaliação):** Aguarda o carregamento completo do `#ifrm-conteudo` (desaparecimento de *CARREGANDO O CONTEÚDO.*), ignora disciplinas marcadas como `(SEM CONTEÚDO)`, converte o conteúdo textual para PDF A4 com margens preservadas, baixa anexos multi-formato (`.docx`, `.pdf`, `.jpg`, `.txt`, etc.) e captura exercícios em *Impressão normal*, ignorando páginas que contêm apenas links de anexos e bloqueando qualquer tela de login redirecionada.
+- **AVA / Blackboard:** Coleta automaticamente **Livros-Texto** e **Slides de Aula** organizados por disciplina e unidade (`UNIDADE I`, `UNIDADE II`, etc.), ignorando videoaulas, questionários e comunidades.
+- **Documentos da Secretaria (`INFORMAÇÕES ACADÊMICAS`):** Baixa **Atestado de Matrícula**, **Histórico Escolar p/ Simples Conferência** e todos os **Contratos (2ª via)** em `ReimpressaoContrato`, versionando os nomes por data (`AAAA-MM-DD`) e semestre (quando disponível), sem sobrescrever versões anteriores (`_2.pdf`, `_3.pdf`, …).
+- **Retomada idempotente e proteção contra sobrescrita:** Nos módulos acadêmicos, arquivos já existentes e válidos (`%PDF-` para PDFs ou tamanho `> 0` bytes para demais formatos) são pulados automaticamente, enquanto downloads incompletos (`.part`) são descartados e refeitos.
 
 ---
 
@@ -25,15 +23,27 @@ O projeto foi estruturado de forma modular para permitir que a mesma base de aut
 ```text
 unip-bot/
 ├── src/
-│   ├── cli.js                                 # Ponto de entrada e roteador de comandos da CLI
-│   ├── naming.js                              # Sanitização de nomes (Windows/Unicode) e validação de PDFs
+│   ├── cli.js                                 # Menu interativo, roteador de comandos e ajuda em pt-BR
+│   ├── naming.js                              # Sanitização de nomes, validação e versionamento por data/semestre
 │   ├── core/
-│   │   └── session.js                         # Gerenciamento da sessão persistente e pasta de saída no Windows
+│   │   ├── browser.js                         # Detecção de navegadores Chromium locais e preferências de PDF
+│   │   ├── downloader.js                      # Escrita atômica (.part), cookies escopados por URL e HTML->PDF A4
+│   │   └── session.js                         # Sessão autenticada persistente (.auth-profile/) e transição SSO
 │   └── modules/
-│       └── planos-ensino/
-│           ├── table-reader.js                # Extração de linhas da tabela e controle de paginação
-│           ├── pdf-capturer.js                # Captura de popups, downloads, HTML->PDF e modais SweetAlert2
-│           └── runner.js                      # Orquestração do lote com tentativa extra (retry) e resumo final
+│       ├── planos-ensino/
+│       │   ├── table-reader.js                # Extração de linhas da tabela e paginação DataTables
+│       │   ├── pdf-capturer.js                # Captura de popups, downloads, HTML->PDF e modais SweetAlert2
+│       │   └── runner.js                      # Orquestração dos Planos de Ensino com retry e resumo
+│       ├── disciplina-online/
+│       │   ├── reader.js                      # Leitura de disciplinas online/presenciais e módulos no iframe
+│       │   ├── capturer.js                    # Captura de conteúdo A4, anexos multi-formato e exercícios
+│       │   └── runner.js                      # Orquestração de Disciplina On-line com filtro de (SEM CONTEÚDO)
+│       ├── ava/
+│       │   ├── reader.js                      # Leitura de cursos e unidades do AVA / Blackboard
+│       │   └── runner.js                      # Orquestração de download de Livros-Texto e Slides
+│       └── documentos-secretaria/
+│           ├── reader.js                      # Leitura do menu Informações Acadêmicas e tabela de contratos
+│           └── runner.js                      # Orquestração de Atestado, Histórico Escolar e Contratos (2ª via)
 └── tests/                                     # Suíte de testes automatizados (node:test + servidores HTTP locais)
 ```
 
@@ -61,7 +71,7 @@ npm.cmd install
 
 ### Execução padrão
 
-Para abrir o menu interativo e escolher o que deseja baixar (Planos de Ensino, Disciplina On-line, AVA ou ambos) com os links exibidos no terminal:
+Para abrir o menu interativo e escolher o que deseja baixar (Planos de Ensino, Disciplina On-line, AVA, ambos ou Documentos da Secretaria) com os links exibidos no terminal:
 
 ```powershell
 npm.cmd start
@@ -107,7 +117,7 @@ node src/cli.js planos-ensino --browser vivaldi
 # Executar salvando em uma pasta personalizada
 node src/cli.js planos-ensino --out "C:\Estudos\UNIP"
 
-# Executar Disciplina On-line, AVA ou ambos na mesma sessão
+# Executar Planos de Ensino, Disciplina On-line, AVA, ambos ou Documentos da Secretaria
 node src/cli.js disciplina-online --browser brave
 node src/cli.js ava --browser brave
 node src/cli.js estudos-disciplinares --browser brave
@@ -116,10 +126,10 @@ node src/cli.js documentos-secretaria --browser brave
 
 ### Passo a passo na primeira execução
 
-1. Ao rodar `npm.cmd start` em um terminal interativo sem a flag `--browser`, o bot detecta automaticamente os navegadores instalados e exibe um menu numerado para você escolher qual deseja abrir (por exemplo: `1. Brave`, `2. Google Chrome`, `3. Microsoft Edge`, `4. Vivaldi`). Cada navegador mantém seu próprio perfil isolado em `.auth-profile/<navegador>/`.
-2. Após a escolha, o navegador abrirá na página inicial da Central do Aluno da UNIP (`https://unip.br/aluno/central/`).
-3. Caso ainda não esteja autenticado, realize o login normalmente na janela aberta. Para ir direto à tela de Conteúdo Programático após o login, você pode digitar `c` ou `copiar` (maiúsculo ou minúsculo) no terminal para copiar o link (`https://sec2.unip.br/NovaSecretaria/ConteudoProgramatico/ConteudoProgramatico`) para a área de transferência e colar no navegador.
-4. Assim que a tabela com as colunas **Código** e **Disciplina** ficar visível e carregada, o bot assumirá o controle automaticamente, percorrendo todas as páginas e exibindo o progresso no terminal (`[BAIXADO]`, `[JÁ EXISTE]`, `[INDISPONÍVEL]` ou `[FALHA]`).
+1. Ao rodar `npm.cmd start` em um terminal interativo sem comando ou flag `--browser`, o bot exibe o menu de módulos (opções `1` a `5`) e depois a lista dos navegadores Chromium detectados instalados (por exemplo: `1. Brave`, `2. Google Chrome`, `3. Microsoft Edge`, `4. Vivaldi`). Cada navegador mantém seu próprio perfil isolado em `.auth-profile/<navegador>/`.
+2. Após a escolha, o navegador abrirá no portal correspondente ao módulo escolhido (Central do Aluno / SSO da UNIP).
+3. Caso ainda não esteja autenticado, realize o login normalmente na janela aberta. Para ir direto ao portal do módulo escolhido após o login, você pode digitar `c` ou `copiar` (maiúsculo ou minúsculo) no terminal para copiar o link direto exibido no console para a área de transferência e colar no navegador.
+4. Assim que a página do portal escolhido estiver carregada, o bot assumirá o controle automaticamente, exibindo o progresso no terminal (`[BAIXADO]`, `[JÁ EXISTE]`, `[INDISPONÍVEL]` ou `[FALHA]`).
 5. Ao final, será exibido um resumo completo com os totais processados e a pasta onde os arquivos foram salvos.
 
 ---
@@ -139,7 +149,7 @@ Por padrão, os PDFs são salvos na pasta `Planos de Ensino UNIP` dentro da sua 
 
 Todos os nomes são sanitizados para remover caracteres proibidos no Windows (`< > : " / \ | ? *`), sequências `..` e nomes reservados do sistema, preservando a acentuação em português.
 
-Para os módulos da Fase 2, as pastas são separadas na Área de Trabalho:
+Para **Disciplina On-line**, **AVA / Blackboard** e **Documentos da Secretaria**, os arquivos são organizados em pastas separadas na Área de Trabalho:
 
 ```text
 <Área de Trabalho>\
@@ -151,14 +161,20 @@ Para os módulos da Fase 2, as pastas são separadas na Área de Trabalho:
 │       └── 02_MÓDULO_I_ESPAÇO_VETORIAL\
 │           ├── CONTEUDO.pdf
 │           └── EXERCICIOS.pdf
-└── AVA UNIP\
-    └── ÁLGEBRA_LINEAR_PARA_COMPUTAÇÃO_53A1\
-        ├── UNIDADE_I\
-        │   ├── LIVRO_TEXTO_UNIDADE_I.pdf
-        │   └── SLIDE_UNIDADE_I.pdf
-        └── UNIDADE_II\
-            ├── LIVRO_TEXTO_UNIDADE_II.pdf
-            └── SLIDE_UNIDADE_II.pdf
+├── AVA UNIP\
+│   └── ÁLGEBRA_LINEAR_PARA_COMPUTAÇÃO_53A1\
+│       ├── UNIDADE_I\
+│       │   ├── LIVRO_TEXTO_UNIDADE_I.pdf
+│       │   └── SLIDE_UNIDADE_I.pdf
+│       └── UNIDADE_II\
+│           ├── LIVRO_TEXTO_UNIDADE_II.pdf
+│           └── SLIDE_UNIDADE_II.pdf
+└── Documentos Secretaria UNIP\
+    ├── ATESTADO_DE_MATRICULA_2026-12-13.pdf
+    ├── HISTORICO_ESCOLAR_SIMPLES_2026-12-13.pdf
+    └── CONTRATOS\
+        ├── CONTRATO_2023_1_1000001_2026-12-13.pdf
+        └── CONTRATO_2026_2_1000002_2026-12-13.pdf
 ```
 
 ---
@@ -179,7 +195,8 @@ npm.cmd test
 
 - **Sem credenciais armazenadas:** O bot nunca solicita, lê ou grava matrícula e senha em disco.
 - **Proteção da sessão local:** O diretório `.auth-profile/` (que guarda os cookies locais do navegador) está listado no `.gitignore` para impedir que dados de sessão sejam enviados ao repositório Git.
-- **Escrita atômica:** Os arquivos são gravados primeiro em formato temporário (`.part`), validados quanto à assinatura `%PDF-` e só então renomeados para o caminho final, evitando PDFs incompletos em caso de queda de energia ou interrupção.
+- **Escrita atômica e validação:** Os arquivos são gravados primeiro em formato temporário (`.part`), validados quanto à assinatura `%PDF-` (ou tamanho `> 0` para outros formatos, com rejeição de respostas HTML/telas de login) e só então renomeados para o caminho final, evitando arquivos corrompidos ou inválidos.
+- **Cookies escopados por origem:** Downloads HTTP diretos via Node enviam apenas os cookies da origem de destino a cada requisição e redirecionamento, sem vazar cookies de sessão entre domínios distintos.
 
 ---
 
