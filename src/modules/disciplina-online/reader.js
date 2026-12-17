@@ -1,3 +1,4 @@
+import { resolveHttpUrl } from '../../core/downloader.js';
 import { parseDisciplineHeader, sanitizeSegment } from '../../naming.js';
 
 const FILE_EXTENSIONS_REGEX =
@@ -81,11 +82,11 @@ export async function waitForOnlineContentLoaded(frameOrPage, { timeoutMs = 2000
       .catch(() => ({ loaded: false, hasLoader: true }));
 
     if (status.loaded && !status.hasLoader) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await new Promise((resolve) => setTimeout(resolve, 100));
       return;
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await new Promise((resolve) => setTimeout(resolve, 80));
   }
 
   throw new Error('Tempo esgotado aguardando o conteúdo da página terminar de carregar ("CARREGANDO").');
@@ -145,9 +146,8 @@ export async function extractOnlineDisciplines(page) {
   const seenUrls = new Set();
   const disciplines = [];
   for (const item of rawList) {
-    if (!item.href) continue;
-    const absUrl = new URL(item.href, baseUrl).href;
-    if (seenUrls.has(absUrl)) continue;
+    const absUrl = resolveHttpUrl(item.href, baseUrl);
+    if (!absUrl || seenUrls.has(absUrl)) continue;
     seenUrls.add(absUrl);
 
     const parsed = parseDisciplineHeader(item.title || absUrl);
@@ -192,9 +192,8 @@ export async function extractDisciplineModules(page) {
   const modules = [];
 
   data.items.forEach((item) => {
-    if (!item.href) return;
-    const contentUrl = new URL(item.href, baseUrl).href;
-    if (seenUrls.has(contentUrl)) return;
+    const contentUrl = resolveHttpUrl(item.href, baseUrl);
+    if (!contentUrl || seenUrls.has(contentUrl)) return;
     seenUrls.add(contentUrl);
 
     const index = modules.length + 1;
@@ -257,8 +256,8 @@ export async function extractModuleAttachments(frameOrPage) {
       return;
     }
 
-    const absUrl = new URL(href, baseUrl).href;
-    if (seenUrls.has(absUrl)) return;
+    const absUrl = resolveHttpUrl(href, baseUrl);
+    if (!absUrl || seenUrls.has(absUrl)) return;
     seenUrls.add(absUrl);
 
     attachments.push({

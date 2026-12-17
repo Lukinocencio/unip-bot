@@ -306,11 +306,26 @@ export async function captureModuleAttachment({ target, page, context, attachmen
     };
     page.on('download', onDl);
     try {
-      const link = activeTarget
-        .locator(`a[href="${attachment.url}"], a[href$="${new URL(attachment.url).pathname}"]`)
-        .first();
-      if ((await link.count()) > 0) {
-        await link.click().catch(() => {});
+      const targetUrl = new URL(attachment.url);
+      const matched = await activeTarget
+        .evaluate(({ expectedHref, expectedPath }) => {
+          const anchors = Array.from(document.querySelectorAll('a[href]'));
+          const found = anchors.find((a) => {
+            const raw = (a.getAttribute('href') || '').trim();
+            if (raw === expectedHref) return true;
+            try {
+              const resolved = new URL(raw, window.location.href);
+              return resolved.href === expectedHref || resolved.pathname === expectedPath;
+            } catch {
+              return false;
+            }
+          });
+          if (!found) return false;
+          found.click();
+          return true;
+        }, { expectedHref: targetUrl.href, expectedPath: targetUrl.pathname })
+        .catch(() => false);
+      if (matched) {
         const deadline = Date.now() + 3000;
         while (Date.now() < deadline && !dlEvent) {
           await new Promise((resolve) => setTimeout(resolve, 60));

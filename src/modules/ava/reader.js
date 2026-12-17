@@ -1,3 +1,4 @@
+import { resolveHttpUrl } from '../../core/downloader.js';
 import { parseDisciplineHeader, sanitizeSegment } from '../../naming.js';
 
 /**
@@ -56,9 +57,8 @@ export async function extractAvaCourses(page) {
   const seenUrls = new Set();
   const courses = [];
   for (const item of rawCourses) {
-    if (!item.href) continue;
-    const absUrl = new URL(item.href, baseUrl).href;
-    if (seenUrls.has(absUrl)) continue;
+    const absUrl = resolveHttpUrl(item.href, baseUrl);
+    if (!absUrl || seenUrls.has(absUrl)) continue;
     seenUrls.add(absUrl);
 
     const parsed = parseDisciplineHeader(item.title || absUrl);
@@ -88,8 +88,8 @@ export async function findCourseContentUrls(page) {
   for (const link of rawLinks) {
     if (!/listContent\.jsp/i.test(link.href)) continue;
     if (/aviso|boletim|f[oó]rum|calend[aá]rio|biblioteca|mural/i.test(link.text)) continue;
-    const abs = new URL(link.href, baseUrl).href;
-    if (seen.has(abs)) continue;
+    const abs = resolveHttpUrl(link.href, baseUrl);
+    if (!abs || seen.has(abs)) continue;
     seen.add(abs);
     urls.push(abs);
   }
@@ -167,8 +167,8 @@ export async function extractCourseUnitMaterials(page, forcedUnitFolder = null) 
     let foundMaterialInItem = false;
 
     for (const link of item.links) {
-      if (!link.href || link.href === '#' || link.href.toLowerCase().startsWith('javascript:')) continue;
-      const absUrl = new URL(link.href, baseUrl).href;
+      const absUrl = resolveHttpUrl(link.href, baseUrl);
+      if (!absUrl) continue;
 
       const classified = classifyAvaMaterialLink({
         text: `${item.title} ${link.text}`,
@@ -193,10 +193,11 @@ export async function extractCourseUnitMaterials(page, forcedUnitFolder = null) 
 
     if (!foundMaterialInItem && !forcedUnitFolder && detectedUnit) {
       const folderLink = item.links.find((l) => /listContent\.jsp/i.test(l.href));
-      if (folderLink) {
+      const folderUrl = folderLink ? resolveHttpUrl(folderLink.href, baseUrl) : '';
+      if (folderUrl) {
         subFolders.push({
           unitFolder: detectedUnit,
-          url: new URL(folderLink.href, baseUrl).href,
+          url: folderUrl,
         });
       }
     }

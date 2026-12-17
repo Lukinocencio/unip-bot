@@ -1,3 +1,5 @@
+import { resolveHttpUrl } from '../../core/downloader.js';
+
 /**
  * Verifica se a Secretaria On-line está autenticada e pronta para coleta de documentos.
  */
@@ -105,8 +107,8 @@ export async function findContratosUrl(page) {
     })
     .catch(() => null);
 
-  if (href && href !== '#' && !href.toLowerCase().startsWith('javascript:')) {
-    return new URL(href, baseUrl).href;
+  if (href) {
+    return resolveHttpUrl(href, baseUrl) || null;
   }
   return null;
 }
