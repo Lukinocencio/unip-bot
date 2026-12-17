@@ -19,6 +19,20 @@ async function withRetry(fn) {
   throw lastError;
 }
 
+async function runConcurrentPool(items, concurrency, worker) {
+  let cursor = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < items.length) {
+        const currentIndex = cursor;
+        cursor += 1;
+        await worker(items[currentIndex]);
+      }
+    }),
+  );
+}
+
 /**
  * Orquestra a coleta de Livros-Texto e Slides de Aula por Unidade no AVA / Blackboard.
  */
@@ -27,7 +41,8 @@ export async function runAva({
   context,
   outputDir,
   logger = console,
-  delayMs = 350,
+  concurrency = 4,
+  delayMs = 0,
 }) {
   const summary = {
     total: 0,
@@ -42,7 +57,9 @@ export async function runAva({
 
   for (const course of courses) {
     await page.goto(course.url, { waitUntil: 'domcontentloaded' });
-    await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+    await page
+      .waitForSelector('#courseMenuPalette_contents, #content_listContainer', { timeout: 1500 })
+      .catch(() => {});
 
     let contentUrls = await findCourseContentUrls(page);
     if (contentUrls.length === 0 && page.url().includes('listContent.jsp')) {
@@ -55,7 +72,7 @@ export async function runAva({
     for (const contentUrl of contentUrls) {
       if (page.url() !== contentUrl) {
         await page.goto(contentUrl, { waitUntil: 'domcontentloaded' });
-        await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+        await page.waitForSelector('#content_listContainer, ul.contentList', { timeout: 1500 }).catch(() => {});
       }
 
       const { materials, subFolders } = await extractCourseUnitMaterials(page);
@@ -66,7 +83,7 @@ export async function runAva({
         visitedSubFolders.add(folder.url);
 
         await page.goto(folder.url, { waitUntil: 'domcontentloaded' });
-        await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+        await page.waitForSelector('#content_listContainer, ul.contentList', { timeout: 1500 }).catch(() => {});
         const inner = await extractCourseUnitMaterials(page, folder.unitFolder);
         allMaterials.push(...inner.materials);
       }
@@ -80,7 +97,7 @@ export async function runAva({
     }
 
     const usedPathsByUnit = new Map();
-    for (const mat of allMaterials) {
+    const preparedMaterials = allMaterials.map((mat) => {
       summary.total += 1;
       const unitDir = path.join(outputDir, course.key, mat.unitFolder);
       if (!usedPathsByUnit.has(unitDir)) {
@@ -97,12 +114,21 @@ export async function runAva({
       }
 
       const hasExplicitPdfExt = /\.pdf$/i.test(initialFileName);
+      const explicitTarget = hasExplicitPdfExt
+        ? resolveUniqueFilePath(unitDir, initialFileName, usedSet, '.pdf')
+        : null;
+
+      return { mat, unitDir, usedSet, initialFileName, hasExplicitPdfExt, explicitTarget };
+    });
+
+    await runConcurrentPool(preparedMaterials, concurrency, async (item) => {
+      const { mat, unitDir, usedSet, initialFileName, hasExplicitPdfExt, explicitTarget } = item;
+
       if (hasExplicitPdfExt) {
-        const target = resolveUniqueFilePath(unitDir, initialFileName, usedSet, '.pdf');
-        if (target.alreadyExists) {
+        if (explicitTarget.alreadyExists) {
           summary.skippedExisting += 1;
-          logger.log(`[JÁ EXISTE] ${course.key}/${mat.unitFolder}/${target.fileName}`);
-          continue;
+          logger.log(`[JÁ EXISTE] ${course.key}/${mat.unitFolder}/${explicitTarget.fileName}`);
+          return;
         }
 
         try {
@@ -111,13 +137,13 @@ export async function runAva({
               userAgent,
               expectPdf: true,
             });
-            writeFileAtomically(target.filePath, downloaded.buffer, { requirePdf: true });
+            writeFileAtomically(explicitTarget.filePath, downloaded.buffer, { requirePdf: true });
           });
           summary.downloaded += 1;
-          logger.log(`[BAIXADO] ${course.key}/${mat.unitFolder}/${target.fileName} -> ${target.filePath}`);
+          logger.log(`[BAIXADO] ${course.key}/${mat.unitFolder}/${explicitTarget.fileName} -> ${explicitTarget.filePath}`);
         } catch (err) {
           summary.failed += 1;
-          logger.error(`[FALHA] ${course.key}/${mat.unitFolder}/${target.fileName}: ${err.message}`);
+          logger.error(`[FALHA] ${course.key}/${mat.unitFolder}/${explicitTarget.fileName}: ${err.message}`);
         }
       } else {
         let resolvedName = initialFileName || `${mat.kind}.pdf`;
@@ -153,7 +179,7 @@ export async function runAva({
       if (delayMs > 0) {
         await page.waitForTimeout(delayMs);
       }
-    }
+    });
   }
 
   return summary;

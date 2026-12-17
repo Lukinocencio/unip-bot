@@ -13,6 +13,7 @@ import {
   isExistingValidFile,
   resolveUniqueFilePath,
   resolveVersionedPdfPath,
+  resolveDatedPdfTarget,
   resolveRowTarget,
 } from '../src/naming.js';
 
@@ -193,4 +194,46 @@ test('resolveVersionedPdfPath versiona por data e semestre sem sobrescrever exis
     existsFn: (p) => existing.has(p),
   });
   assert.equal(pVersionado.fileName, 'ATESTADO_DE_MATRICULA_08_2026-12-13_3.pdf');
+});
+
+test('resolveDatedPdfTarget gera NOME_AAAA-MM-DD.pdf, detecta PDF válido existente e evita colisões na execução', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-dated-'));
+  const fixedDate = new Date(2026, 11, 14, 15, 10, 0);
+
+  const validExisting = path.join(tmpDir, 'RELATÓRIO_DE_ATIVIDADES_EMPRESA_2026-12-14.pdf');
+  fs.writeFileSync(validExisting, Buffer.from('%PDF-1.4\nok'));
+
+  const corruptedExisting = path.join(tmpDir, 'MANUAL_DE_ORIENTAÇÃO_2026-12-14.pdf');
+  fs.writeFileSync(corruptedExisting, Buffer.from('<html>erro</html>'));
+
+  const used = new Set();
+
+  const t1 = resolveDatedPdfTarget(tmpDir, ['Relatório de Atividades - Empresa'], {
+    date: fixedDate,
+    usedPathsSet: used,
+  });
+  assert.equal(t1.fileName, 'RELATÓRIO_DE_ATIVIDADES_EMPRESA_2026-12-14.pdf');
+  assert.equal(t1.filePath, validExisting);
+  assert.equal(t1.alreadyExists, true);
+
+  const t2 = resolveDatedPdfTarget(tmpDir, ['Relatório de Atividades - Empresa'], {
+    date: fixedDate,
+    usedPathsSet: used,
+  });
+  assert.equal(t2.fileName, 'RELATÓRIO_DE_ATIVIDADES_EMPRESA_2026-12-14_2.pdf');
+  assert.equal(t2.alreadyExists, false);
+
+  const t3 = resolveDatedPdfTarget(tmpDir, ['Manual de Orientação'], {
+    date: fixedDate,
+    usedPathsSet: used,
+  });
+  assert.equal(t3.fileName, 'MANUAL_DE_ORIENTAÇÃO_2026-12-14.pdf');
+  assert.equal(t3.alreadyExists, false);
+
+  const tTraversal = resolveDatedPdfTarget(tmpDir, ['../../CON: Teste?'], {
+    date: fixedDate,
+    usedPathsSet: used,
+  });
+  assert.equal(tTraversal.fileName, 'CON_TESTE_2026-12-14.pdf');
+  assert.equal(path.dirname(tTraversal.filePath), tmpDir);
 });

@@ -10,6 +10,7 @@ import {
   promptBrowserSelection,
   launchHeadlessBrowser,
   enablePdfDownloadPreference,
+  clearSavedSessionTabs,
 } from '../src/core/browser.js';
 
 test('findBraveExecutable detecta brave.exe quando presente nos diretórios padrão do Windows', () => {
@@ -141,17 +142,44 @@ test('enablePdfDownloadPreference faz o perfil baixar PDFs em vez de abrir no le
   enablePdfDownloadPreference(novo);
   const criado = JSON.parse(fs.readFileSync(path.join(novo, 'Default', 'Preferences'), 'utf8'));
   assert.equal(criado.plugins.always_open_pdf_externally, true);
+  assert.equal(criado.session.restore_on_startup, 5);
 
   const existente = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-pref-existente-'));
   fs.mkdirSync(path.join(existente, 'Default'));
   fs.writeFileSync(
     path.join(existente, 'Default', 'Preferences'),
-    JSON.stringify({ intl: { selected_languages: 'pt-BR' }, plugins: { outro: 1, always_open_pdf_externally: false } }),
+    JSON.stringify({
+      intl: { selected_languages: 'pt-BR' },
+      plugins: { outro: 1, always_open_pdf_externally: false },
+      session: { restore_on_startup: 1 },
+    }),
   );
   enablePdfDownloadPreference(existente);
   const mesclado = JSON.parse(fs.readFileSync(path.join(existente, 'Default', 'Preferences'), 'utf8'));
   assert.deepEqual(mesclado, {
     intl: { selected_languages: 'pt-BR' },
     plugins: { outro: 1, always_open_pdf_externally: true },
+    session: { restore_on_startup: 5 },
   });
+});
+
+test('clearSavedSessionTabs remove Session_* e Tabs_* sem apagar Cookies nem Preferences', () => {
+  const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-sessions-clean-'));
+  const defaultDir = path.join(userDir, 'Default');
+  const sessionsDir = path.join(defaultDir, 'Sessions');
+  fs.mkdirSync(sessionsDir, { recursive: true });
+
+  fs.writeFileSync(path.join(sessionsDir, 'Session_123'), 's');
+  fs.writeFileSync(path.join(sessionsDir, 'Tabs_456'), 't');
+  fs.writeFileSync(path.join(sessionsDir, 'Outro_789'), 'keep');
+  fs.writeFileSync(path.join(defaultDir, 'Cookies'), 'cookies-data');
+  fs.writeFileSync(path.join(defaultDir, 'Preferences'), '{}');
+
+  clearSavedSessionTabs(userDir);
+
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'Session_123')), false);
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'Tabs_456')), false);
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'Outro_789')), true);
+  assert.equal(fs.existsSync(path.join(defaultDir, 'Cookies')), true);
+  assert.equal(fs.existsSync(path.join(defaultDir, 'Preferences')), true);
 });

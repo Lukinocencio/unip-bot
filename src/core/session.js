@@ -18,6 +18,7 @@ export const UNIP_SECRETARIA_SSO_URL = 'https://unip.br/aluno/central/sistemas/a
 export const UNIP_SECRETARIA_HOME_URL = 'https://sec2.unip.br/NovaSecretaria/Home/Inicio';
 export const UNIP_SECRETARIA_CONTRATOS_URL =
   'https://sec2.unip.br/NovaSecretaria/ReimpressaoContrato/ReimpressaoContrato';
+export const UNIP_ESTAGIO_SSO_URL = 'https://unip.br/aluno/central/sistemas/acesso/294';
 
 /**
  * Descobre a Área de Trabalho real do Windows (incluindo OneDrive) e anexa a pasta de destino.
@@ -94,7 +95,8 @@ async function findReadyPortalPage(context, isPageReady) {
 async function isAuthenticatedCentralPage(page) {
   return page
     .evaluate(() => {
-      if (document.readyState !== 'complete') return false;
+      if (document.readyState !== 'interactive' && document.readyState !== 'complete') return false;
+      if (/\/sistemas\/acesso\/\d+/i.test(window.location.pathname)) return false;
       const hasPassword = Array.from(document.querySelectorAll('input[type="password"]')).some((el) => {
         const s = window.getComputedStyle(el);
         const r = el.getBoundingClientRect();
@@ -182,22 +184,23 @@ export async function ensurePortalPage(
     return activePage;
   }
 
-  let ssoAttempted = false;
-  let postSsoAttempted = false;
+  const SSO_RETRY_COOLDOWN_MS = 4000;
+  let lastSsoAttemptAt = 0;
+  let lastPostSsoAttemptAt = 0;
 
   const tryAutoTransitions = async () => {
-    if (ssoUrl && !ssoAttempted) {
+    const now = Date.now();
+    if (ssoUrl && now - lastSsoAttemptAt >= SSO_RETRY_COOLDOWN_MS) {
       for (const p of context.pages()) {
         if (!p.isClosed() && (await isAuthenticatedCentralPage(p))) {
-          ssoAttempted = true;
+          lastSsoAttemptAt = Date.now();
           await p.goto(ssoUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
-          await p.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
           break;
         }
       }
     }
 
-    if (postSsoUrl && !postSsoAttempted) {
+    if (postSsoUrl && Date.now() - lastPostSsoAttemptAt >= SSO_RETRY_COOLDOWN_MS) {
       const readyNow = await findReadyPortalPage(context, isPageReady);
       if (!readyNow) {
         let targetOrigin = '';
@@ -210,6 +213,7 @@ export async function ensurePortalPage(
         for (const p of context.pages()) {
           if (p.isClosed()) continue;
           const pUrl = p.url();
+          if (pUrl === postSsoUrl) continue;
           let pOrigin = '';
           try {
             pOrigin = new URL(pUrl).origin;
@@ -222,7 +226,7 @@ export async function ensurePortalPage(
             .evaluate(() => Boolean(document.querySelector('input[type="password"]')))
             .catch(() => false);
           if (!hasPw) {
-            postSsoAttempted = true;
+            lastPostSsoAttemptAt = Date.now();
             await p.goto(postSsoUrl, { waitUntil: 'domcontentloaded' }).catch(() => {});
             break;
           }
@@ -252,7 +256,7 @@ export async function ensurePortalPage(
       if (activePage) {
         return activePage;
       }
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(120);
     }
   } finally {
     promptHandle.stop();
@@ -283,6 +287,10 @@ export async function openUnipSession({
     preferredBrowser: browser,
   });
   logger.log(`Navegador em uso: ${browserLabel}`);
+  const existingPages = context.pages().filter((p) => !p.isClosed());
+  for (const extraPage of existingPages.slice(1)) {
+    await extraPage.close().catch(() => {});
+  }
   await installPrintBlocker(context);
 
   try {

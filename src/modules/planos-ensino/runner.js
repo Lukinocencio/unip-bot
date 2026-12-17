@@ -16,7 +16,7 @@ export async function runPlanosEnsino({
   captureFn = captureRowPdf,
   renderHtmlToPdf,
   logger = console,
-  delayMs = 350,
+  delayMs = 100,
 }) {
   const seenKeys = new Set();
   const visitedSignatures = new Set();

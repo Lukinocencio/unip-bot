@@ -32,7 +32,7 @@ export async function runDocumentosSecretaria({
   renderHtmlToPdf,
   date = new Date(),
   logger = console,
-  delayMs = 350,
+  delayMs = 100,
 }) {
   const summary = {
     total: 0,
@@ -50,7 +50,7 @@ export async function runDocumentosSecretaria({
         : null);
     if (contratosUrl) {
       await page.goto(contratosUrl, { waitUntil: 'domcontentloaded' });
-      await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+      await page.waitForSelector('table tbody tr, #AtestadoMatricula', { timeout: 2000 }).catch(() => {});
     }
   }
 

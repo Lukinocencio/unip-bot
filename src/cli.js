@@ -15,6 +15,7 @@ import {
   UNIP_SECRETARIA_SSO_URL,
   UNIP_SECRETARIA_HOME_URL,
   UNIP_SECRETARIA_CONTRATOS_URL,
+  UNIP_ESTAGIO_SSO_URL,
   ensurePortalPage,
   openUnipSession,
   resolveDesktopOutputDir,
@@ -27,6 +28,8 @@ import { isAvaCoursesReady } from './modules/ava/reader.js';
 import { runAva } from './modules/ava/runner.js';
 import { isSecretariaReady } from './modules/documentos-secretaria/reader.js';
 import { runDocumentosSecretaria } from './modules/documentos-secretaria/runner.js';
+import { isEstagioReady } from './modules/documentos-estagio/reader.js';
+import { runDocumentosEstagio } from './modules/documentos-estagio/runner.js';
 
 const SUPPORTED_BROWSER_IDS = new Set([
   ...BROWSER_CATALOG.map((b) => b.id),
@@ -59,6 +62,11 @@ export const COMMAND_CATALOG = [
     label: 'Documentos da Secretaria (Atestado, Histórico e Contratos)',
     aliases: ['secretaria', 'documentos', 'atestado', 'historico', 'contratos'],
   },
+  {
+    id: 'documentos-estagio',
+    label: 'Procedimentos e Orientações de Estágio (Kit do Estudante - PDF)',
+    aliases: ['estagio', 'estágio', 'procedimentos', 'orientacoes', 'kit-estudante'],
+  },
 ];
 
 function printHelp() {
@@ -72,6 +80,7 @@ Comandos:
   ava                          Baixa Livros-Texto e Slides de Aula do AVA (Blackboard)
   estudos-disciplinares        Executa disciplina-online e ava em sequência na mesma sessão
   documentos-secretaria        Baixa Atestado de Matrícula, Histórico Escolar Simples e Contratos (2ª via)
+  documentos-estagio           Baixa PDFs de Procedimentos e Orientações de Estágio (Kit do Estudante)
 
 Opções:
   --out <caminho>              Define pasta de saída personalizada
@@ -182,7 +191,10 @@ export async function promptCommandSelection({ askFn, logger = console } = {}) {
  */
 export function formatCommandLinks(command) {
   if (command === 'planos-ensino') {
-    return [`Link do portal (Conteúdo Programático): ${UNIP_CONTEUDO_URL}`];
+    return [
+      `Link SSO (Secretaria On-line)          : ${UNIP_SECRETARIA_SSO_URL}`,
+      `Link direto (Conteúdo Programático)    : ${UNIP_CONTEUDO_URL}`,
+    ];
   }
   if (command === 'disciplina-online') {
     return [
@@ -209,6 +221,9 @@ export function formatCommandLinks(command) {
       `Link direto (Contratos 2ª via): ${UNIP_SECRETARIA_CONTRATOS_URL}`,
     ];
   }
+  if (command === 'documentos-estagio') {
+    return [`Link SSO (Procedimentos e Orientações de Estágio): ${UNIP_ESTAGIO_SSO_URL}`];
+  }
   return [];
 }
 
@@ -234,6 +249,9 @@ export function resolveCommandOutputDirs(command, customOut, resolveDesktopFn = 
   }
   if (command === 'documentos-secretaria') {
     return { secretariaDir: customOut || resolveDesktopFn({ folderName: 'Documentos Secretaria UNIP' }) };
+  }
+  if (command === 'documentos-estagio') {
+    return { estagioDir: customOut || resolveDesktopFn({ folderName: 'Documentos de Estágio UNIP' }) };
   }
   return {};
 }
@@ -311,11 +329,16 @@ async function main() {
     command = await promptCommandSelection();
   }
 
-  if (!['planos-ensino', 'disciplina-online', 'ava', 'estudos-disciplinares', 'documentos-secretaria'].includes(command)) {
+  const normalizedCommand = command.toLowerCase();
+  const matchedCommand = COMMAND_CATALOG.find(
+    (item) => item.id === normalizedCommand || item.aliases.includes(normalizedCommand),
+  );
+  if (!matchedCommand) {
     console.error(`Comando desconhecido: "${command}". Use --help para ver os comandos disponíveis.`);
     process.exitCode = 1;
     return;
   }
+  command = matchedCommand.id;
 
   for (const line of formatCommandLinks(command)) {
     console.log(line);
@@ -325,7 +348,7 @@ async function main() {
   const dirs = resolveCommandOutputDirs(command, outputDir);
   const userDataDir = path.resolve(process.cwd(), '.auth-profile', chosenBrowser.id);
 
-  const needsRenderer = command !== 'ava';
+  const needsRenderer = command !== 'ava' && command !== 'documentos-estagio';
   const renderer = needsRenderer ? createHtmlPdfRenderer({ browser: chosenBrowser.id }) : null;
   let session;
 
@@ -336,6 +359,8 @@ async function main() {
 
       session = await openUnipSession({
         userDataDir,
+        ssoUrl: UNIP_SECRETARIA_SSO_URL,
+        postSsoUrl: UNIP_CONTEUDO_URL,
         headless,
         browser: chosenBrowser.id,
         logger: console,
@@ -473,6 +498,31 @@ async function main() {
         logger: console,
       });
       printSummary('Resumo da Execução (Documentos da Secretaria)', summary, dirs.secretariaDir);
+      return;
+    }
+
+    if (command === 'documentos-estagio') {
+      console.log('Iniciando coleta de Procedimentos e Orientações de Estágio da UNIP...');
+      console.log(`Pasta de destino: ${dirs.estagioDir}`);
+
+      session = await openUnipSession({
+        userDataDir,
+        ssoUrl: UNIP_ESTAGIO_SSO_URL,
+        isPageReady: isEstagioReady,
+        shortcutUrl: UNIP_ESTAGIO_SSO_URL,
+        portalLabel: 'Procedimentos e Orientações de Estágio',
+        headless,
+        browser: chosenBrowser.id,
+        logger: console,
+      });
+
+      const summary = await runDocumentosEstagio({
+        page: session.page,
+        context: session.context,
+        outputDir: dirs.estagioDir,
+        logger: console,
+      });
+      printSummary('Resumo da Execução (Documentos de Estágio)', summary, dirs.estagioDir);
     }
   } finally {
     if (renderer) {

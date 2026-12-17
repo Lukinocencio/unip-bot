@@ -231,8 +231,30 @@ export function enablePdfDownloadPreference(userDataDir) {
     }
   }
   prefs.plugins = { ...(prefs.plugins || {}), always_open_pdf_externally: true };
+  prefs.session = { ...(prefs.session || {}), restore_on_startup: 5 };
   fs.mkdirSync(path.dirname(prefsPath), { recursive: true });
   fs.writeFileSync(prefsPath, JSON.stringify(prefs));
+}
+
+/**
+ * Remove arquivos de abas restauradas (Session_* / Tabs_*) sem apagar cookies ou sessão autenticada.
+ */
+export function clearSavedSessionTabs(userDataDir) {
+  const sessionsDir = path.join(userDataDir, 'Default', 'Sessions');
+  if (!fs.existsSync(sessionsDir)) return;
+  try {
+    for (const name of fs.readdirSync(sessionsDir)) {
+      if (name.startsWith('Session_') || name.startsWith('Tabs_')) {
+        try {
+          fs.rmSync(path.join(sessionsDir, name), { force: true });
+        } catch {
+          // Ignora arquivo bloqueado
+        }
+      }
+    }
+  } catch {
+    // Ignora erro ao listar diretório de sessões
+  }
 }
 
 /**
@@ -244,6 +266,7 @@ export async function launchPersistentBrowser(
 ) {
   const candidates = resolveBrowserCandidates({ preferredBrowser, env, existsFn });
   enablePdfDownloadPreference(userDataDir);
+  clearSavedSessionTabs(userDataDir);
 
   let lastError;
   for (const candidate of candidates) {
@@ -253,6 +276,7 @@ export async function launchPersistentBrowser(
         headless,
         acceptDownloads: true,
         viewport: headless ? { width: 1280, height: 800 } : null,
+        args: ['--no-first-run', '--disable-session-crashed-bubble'],
       });
       return { context, browserLabel: candidate.label };
     } catch (err) {

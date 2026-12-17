@@ -9,6 +9,8 @@ import {
   inferExtensionFromContentType,
   extractSuggestedFileName,
   downloadAuthenticatedUrl,
+  injectBaseHref,
+  resolveHttpUrl,
 } from '../src/core/downloader.js';
 
 function createFakeContext(cookiesByHost = {}) {
@@ -150,4 +152,28 @@ test('downloadAuthenticatedUrl baixa .docx, .jpg, .txt, PDF chunked truncado e b
     await new Promise((resolve) => serverA.close(resolve));
     await new Promise((resolve) => serverB.close(resolve));
   }
+});
+
+test('injectBaseHref aceita apenas http/https e escapa caracteres especiais contra injeção HTML', () => {
+  const html = '<html><head><title>Doc</title></head><body>ok</body></html>';
+
+  const safeOut = injectBaseHref(html, 'https://sec2.unip.br/app?a=1&b="><script>');
+  assert.ok(!safeOut.includes('<script>'));
+  assert.ok(safeOut.includes('<base href="https://sec2.unip.br/app?a=1&amp;b=%22%3E%3Cscript%3E">') ||
+    safeOut.includes('&quot;&gt;&lt;script&gt;'));
+
+  assert.equal(injectBaseHref(html, 'javascript:alert(1)'), html);
+  assert.equal(injectBaseHref(html, 'file:///C:/Windows/win.ini'), html);
+  assert.equal(injectBaseHref(html, 'data:text/html,<script>alert(1)</script>'), html);
+});
+
+test('resolveHttpUrl permite apenas http/https e descarta esquemas perigosos ou URLs inválidas', () => {
+  const base = 'https://online.unip.br/disciplina/lista';
+  assert.equal(resolveHttpUrl('/conteudo/detalhes/1', base), 'https://online.unip.br/conteudo/detalhes/1');
+  assert.equal(resolveHttpUrl('http://127.0.0.1:8080/doc.pdf', base), 'http://127.0.0.1:8080/doc.pdf');
+  assert.equal(resolveHttpUrl('javascript:void(0)', base), '');
+  assert.equal(resolveHttpUrl('data:text/html,hi', base), '');
+  assert.equal(resolveHttpUrl('file:///C:/Windows/win.ini', base), '');
+  assert.equal(resolveHttpUrl('#', base), '');
+  assert.equal(resolveHttpUrl('http://[::invalid', base), '');
 });

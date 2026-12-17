@@ -10,6 +10,7 @@ import {
   UNIP_ONLINE_LISTA_URL,
   UNIP_AVA_SSO_URL,
   UNIP_AVA_COURSES_URL,
+  UNIP_ESTAGIO_SSO_URL,
   ensurePortalPage,
   openUnipSession,
   startCopyLinkPrompt,
@@ -84,6 +85,7 @@ test('constantes SSO da Fase 2 estão definidas e startCopyLinkPrompt usa shortc
     UNIP_AVA_COURSES_URL,
     'https://ava.ead.unip.br/webapps/portal/execute/tabs/tabAction?tab_tab_group_id=_25_1',
   );
+  assert.equal(UNIP_ESTAGIO_SSO_URL, 'https://unip.br/aluno/central/sistemas/acesso/294');
 
   const input = new PassThrough();
   const output = new PassThrough();
@@ -206,5 +208,86 @@ test('ensurePortalPage não dispara postSsoUrl prematuramente quando outra orige
     await session.close();
     await new Promise((resolve) => avaServer.close(resolve));
     await new Promise((resolve) => authIntermediaryServer.close(resolve));
+  }
+});
+
+test('ensurePortalPage navega automaticamente via link da Central para acesso com iframe e re-tenta após cooldown', async () => {
+  let ssoHits = 0;
+  let shouldBounceFirst = true;
+
+  const server = http.createServer((req, res) => {
+    if (req.url === '/login') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <input type="password" name="senha">
+        <script>setTimeout(function () { window.location.href = '/aluno/central/sistemas'; }, 100);</script>
+      </body></html>`);
+      return;
+    }
+
+    if (req.url === '/aluno/central/sistemas') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <a id="link-estagio" href="/aluno/central/sistemas/acesso/294">Procedimentos e Orientações de Estágio</a>
+      </body></html>`);
+      return;
+    }
+
+    if (req.url === '/aluno/central/sistemas/acesso/294') {
+      ssoHits += 1;
+      if (shouldBounceFirst) {
+        shouldBounceFirst = false;
+        res.writeHead(302, { Location: '/aluno/central/sistemas' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body>
+        <a href="/aluno/central/sistemas/acesso/142">Secretaria</a>
+        <iframe src="/kit-iframe"></iframe>
+      </body></html>`);
+      return;
+    }
+
+    if (req.url === '/kit-iframe') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body><div id="kit-pronto">Kit do Estudante</div></body></html>');
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'unip-session-retry-'));
+
+  const session = await openUnipSession({
+    userDataDir: tmpProfile,
+    targetUrl: `${baseUrl}/login`,
+    ssoUrl: `${baseUrl}/aluno/central/sistemas/acesso/294`,
+    shortcutUrl: `${baseUrl}/aluno/central/sistemas/acesso/294`,
+    portalLabel: 'Estágio',
+    headless: true,
+    timeoutMs: 12000,
+    logger: { log: () => {}, warn: () => {}, error: () => {} },
+    isPageReady: async (page) => {
+      for (const frame of page.frames()) {
+        const ok = await frame.evaluate(() => Boolean(document.querySelector('#kit-pronto'))).catch(() => false);
+        if (ok) return true;
+      }
+      return false;
+    },
+  });
+
+  try {
+    assert.equal(session.page.url(), `${baseUrl}/aluno/central/sistemas/acesso/294`);
+    assert.equal(session.context.pages().length, 1);
+    assert.equal(ssoHits, 2);
+  } finally {
+    await session.close();
+    await new Promise((resolve) => server.close(resolve));
   }
 });

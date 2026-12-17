@@ -212,6 +212,16 @@ export function resolveUniqueFilePath(dirPath, rawFileName, usedPathsSet = new S
 }
 
 /**
+ * Formata uma data no padrão AAAA-MM-DD.
+ */
+function formatDateStamp(date = new Date()) {
+  const year = String(date.getFullYear());
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
  * Resolve caminho de PDF versionado por data (AAAA-MM-DD) e partes opcionais, sem sobrescrever existentes.
  */
 export function resolveVersionedPdfPath(
@@ -219,10 +229,7 @@ export function resolveVersionedPdfPath(
   parts,
   { date = new Date(), existsFn = (p) => fs.existsSync(p) } = {},
 ) {
-  const year = String(date.getFullYear());
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  const dateStamp = `${year}-${month}-${day}`;
+  const dateStamp = formatDateStamp(date);
 
   const cleanParts = (Array.isArray(parts) ? parts : [parts])
     .map((p) => sanitizeSegment(p))
@@ -241,4 +248,38 @@ export function resolveVersionedPdfPath(
   }
 
   return { fileName, filePath };
+}
+
+/**
+ * Resolve caminho de PDF datado (NOME_AAAA-MM-DD.pdf) com checagem idempotente e desduplicação na execução.
+ */
+export function resolveDatedPdfTarget(
+  dirPath,
+  parts,
+  { date = new Date(), usedPathsSet = new Set(), existsCheck = isExistingValidPdf } = {},
+) {
+  const dateStamp = formatDateStamp(date);
+
+  const cleanParts = (Array.isArray(parts) ? parts : [parts])
+    .map((p) => sanitizeSegment(p))
+    .filter(Boolean);
+
+  const baseStem = [...cleanParts, dateStamp].filter(Boolean).join('_') || `DOCUMENTO_${dateStamp}`;
+
+  let fileName = `${baseStem}.pdf`;
+  let filePath = path.join(dirPath, fileName);
+  let counter = 2;
+
+  while (usedPathsSet.has(filePath.toLowerCase())) {
+    fileName = `${baseStem}_${counter}.pdf`;
+    filePath = path.join(dirPath, fileName);
+    counter += 1;
+  }
+
+  usedPathsSet.add(filePath.toLowerCase());
+  return {
+    fileName,
+    filePath,
+    alreadyExists: Boolean(existsCheck(filePath)),
+  };
 }

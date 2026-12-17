@@ -67,7 +67,7 @@ export async function runDisciplinaOnline({
   renderHtmlToPdf,
   contentTimeoutMs = 20000,
   logger = console,
-  delayMs = 350,
+  delayMs = 100,
 }) {
   const summary = {
     total: 0,

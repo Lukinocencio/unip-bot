@@ -28,11 +28,46 @@ const CONTENT_TYPE_EXTENSIONS = new Map([
   ['application/vnd.rar', '.rar'],
 ]);
 
-function injectBaseHref(html, baseUrl) {
+function escapeHtmlAttr(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/**
+ * Resolve uma URL garantindo apenas protocolos http/https; retorna '' caso contrário.
+ */
+export function resolveHttpUrl(rawUrl, baseUrl) {
+  const value = String(rawUrl ?? '').trim();
+  if (!value || value === '#') {
+    return '';
+  }
+  try {
+    const parsed = baseUrl ? new URL(value, baseUrl) : new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Injeta <base href="..."> sanitizado (apenas http/https) antes de renderizar HTML em PDF.
+ */
+export function injectBaseHref(html, baseUrl) {
   if (!baseUrl || /<base\b/i.test(html)) {
     return html;
   }
-  const safeBase = String(baseUrl).replace(/"/g, '&quot;');
+  const safeHref = resolveHttpUrl(baseUrl);
+  if (!safeHref) {
+    return html;
+  }
+  const safeBase = escapeHtmlAttr(safeHref);
   const baseTag = `<base href="${safeBase}">`;
   if (/<head[^>]*>/i.test(html)) {
     return html.replace(/<head[^>]*>/i, (match) => `${match}${baseTag}`);
@@ -138,7 +173,7 @@ export function extractSuggestedFileName(url, headers = {}) {
   return candidate;
 }
 
-async function fetchUrlOnce(context, targetUrl, userAgent, timeoutMs) {
+async function fetchUrlOnce(context, targetUrl, userAgent, timeoutMs, referer) {
   let parsed;
   try {
     parsed = new URL(targetUrl);
@@ -153,6 +188,15 @@ async function fetchUrlOnce(context, targetUrl, userAgent, timeoutMs) {
   const cookies = await context.cookies(parsed.href).catch(() => []);
   const headers = { Accept: '*/*' };
   if (userAgent) headers['User-Agent'] = userAgent;
+  if (referer) {
+    try {
+      if (new URL(referer).origin === parsed.origin) {
+        headers.Referer = referer;
+      }
+    } catch {
+      // Ignora referer inválido
+    }
+  }
   if (cookies.length > 0) {
     headers.Cookie = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
   }
@@ -222,12 +266,12 @@ async function fetchUrlOnce(context, targetUrl, userAgent, timeoutMs) {
 export async function downloadAuthenticatedUrl(
   context,
   url,
-  { userAgent, expectPdf = false, allowHtml = false, maxRedirects = 5, timeoutMs = 30000 } = {},
+  { userAgent, referer, expectPdf = false, allowHtml = false, maxRedirects = 5, timeoutMs = 30000 } = {},
 ) {
   let currentUrl = url;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    const res = await fetchUrlOnce(context, currentUrl, userAgent, timeoutMs);
+    const res = await fetchUrlOnce(context, currentUrl, userAgent, timeoutMs, referer);
 
     if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
       currentUrl = new URL(res.headers.location, currentUrl).href;
@@ -301,11 +345,8 @@ export function createHtmlPdfRenderer(options = {}) {
         await installPrintBlocker(context);
         const page = await context.newPage();
         const htmlWithBase = injectBaseHref(html, baseUrl);
-        try {
-          await page.setContent(htmlWithBase, { waitUntil: 'networkidle', timeout: 8000 });
-        } catch {
-          await page.setContent(htmlWithBase, { waitUntil: 'load', timeout: 8000 });
-        }
+        await page.setContent(htmlWithBase, { waitUntil: 'load', timeout: 8000 });
+        await page.waitForLoadState('networkidle', { timeout: 1500 }).catch(() => {});
         return await page.pdf({ format: 'A4', printBackground: true, ...pdfOptions });
       } finally {
         await context.close();
